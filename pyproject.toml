@@ -1,6 +1,6 @@
 [project]
 name = "pqc-agility"
-version = "0.1.0"
+version = "0.1.0b1"
 description = "PQC Agility for Python: post-quantum cryptographic agility for application data"
 license = "Apache-2.0"
 requires-python = ">=3.10"
@@ -11,8 +11,8 @@ Repository = "https://github.com/pqc-agility/pqc-agility-python"
 Rust-core = "https://github.com/pqc-agility/pqc-agility-rust"
 Specification = "https://github.com/pqc-agility/spec"
 
-# Wheels that bundle the native library per platform are a release task; until then the package
-# loads the library named by PQCA_LIBRARY or placed next to the package.
+# Platform wheels bundle the native library next to the package (tools/build_wheel.py, CI workflow
+# `wheels`); PQCA_LIBRARY overrides it, for example in development.
 [build-system]
 requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"

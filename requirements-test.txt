@@ -1,8 +1,12 @@
-# Test dependencies for CI (manylinux x86_64; CPython 3.12 and 3.14 wheels, whichever the runner's
-# python3 is), installed with --require-hashes. Versions are pinned and at least two weeks old
+# Test dependencies for CI, installed with --require-hashes: cffi wheels for CPython 3.12 on Linux
+# (x86_64, aarch64), macOS (arm64, x86_64), and Windows (x64), and CPython 3.14 on Linux x86_64. Versions are pinned and at least two weeks old
 # (cffi 2.0.0: 2025-09-08; pycparser 3.12: 2026-10-22).
 cffi==2.0.0 \
     --hash=sha256:3e17ed538242334bf70832644a32a7aae3d83b57567f9fd60a26257e992b79ba \
-    --hash=sha256:afb8db5439b81cf9c9d0c80404b60c3cc9c3add93e114dcae767f1477cb53775
+    --hash=sha256:afb8db5439b81cf9c9d0c80404b60c3cc9c3add93e114dcae767f1477cb53775 \
+    --hash=sha256:b21e08af67b8a103c71a250401c78d5e0893beff75e28c53c98f4de42f774062 \
+    --hash=sha256:8eca2a813c1cb7ad4fb74d368c2ffbbb4789d377ee5bb8df98373c2cc0dee76c \
+    --hash=sha256:6d02d6655b0e54f54c4ef0b94eb6be0607b70853c45ce98bd278dc7de718be5d \
+    --hash=sha256:da68248800ad6320861f129cd9c1bf96ca849a2771a59e0344e88681905916f5
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e

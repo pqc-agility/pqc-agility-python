@@ -1,0 +1,97 @@
+name: wheels
+
+# Platform wheels that bundle the native library, each installed and tested on its own platform
+# (without PQCA_LIBRARY, so the bundled library is the one loaded). Releases publish these files.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  wheel:
+    name: Wheel ${{ matrix.plat }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            plat: manylinux_2_28_x86_64
+            image: quay.io/pypa/manylinux_2_28_x86_64@sha256:d325f4e0a9735c2dd2f37e20ebd5e3c062ad21de0f33cdb8b932d094662f0c05
+            lib: libpqc_agility.so
+          - os: ubuntu-24.04-arm
+            plat: manylinux_2_28_aarch64
+            image: quay.io/pypa/manylinux_2_28_aarch64@sha256:30c76996869faa6f490fd7f77ba3f67a87618addce04f32e7c5ce0e012777b46
+            lib: libpqc_agility.so
+          - os: macos-15
+            plat: macosx_11_0_arm64
+            deployment_target: "11.0"
+            lib: libpqc_agility.dylib
+          - os: macos-15-intel
+            plat: macosx_10_15_x86_64
+            deployment_target: "10.15"
+            lib: libpqc_agility.dylib
+          - os: windows-2025
+            plat: win_amd64
+            lib: pqc_agility.dll
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build the native library (manylinux container, glibc 2.28)
+        if: matrix.image
+        run: |
+          docker run --rm -v "$PWD":/work -w /work "${{ matrix.image }}" bash -euo pipefail -c '
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+            . "$HOME/.cargo/env"
+            cargo build --release --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+          '
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !matrix.image }}
+      - name: Build the native library
+        if: ${{ !matrix.image }}
+        shell: bash
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
+          # Windows: the C runtime linked statically, so the library needs no separate runtime.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+
+      - name: Build the wheel
+        shell: bash
+        run: python tools/build_wheel.py --lib "rust/target/release/${{ matrix.lib }}" --plat "${{ matrix.plat }}" --out dist
+      - name: Check the manylinux policy (auditwheel)
+        if: matrix.image
+        run: |
+          python -m venv /tmp/check
+          /tmp/check/bin/pip install --quiet --only-binary=:all: --require-hashes -r requirements-wheel-check.txt
+          /tmp/check/bin/auditwheel show dist/*.whl | tee /tmp/auditwheel.txt
+          grep -q '"${{ matrix.plat }}"' /tmp/auditwheel.txt
+
+      - name: Install the wheel in a clean environment and run the tests
+        shell: bash
+        run: |
+          python -m venv venv-test
+          if [ "$RUNNER_OS" = "Windows" ]; then py=venv-test/Scripts/python; else py=venv-test/bin/python; fi
+          "$py" -m pip install --quiet --only-binary=:all: --require-hashes -r requirements-test.txt
+          "$py" -m pip install --quiet --no-deps dist/*.whl
+          # The bundled library is found without PQCA_LIBRARY, from outside the source tree.
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$py" -c "import pqc_agility, pathlib; print(pqc_agility.version(), pathlib.Path(pqc_agility.__file__).parent)")
+          "$py" -m unittest discover -s tests -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.plat }}
+          path: dist/*.whl
+          if-no-files-found: error

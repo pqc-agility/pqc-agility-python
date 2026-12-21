@@ -1,0 +1,9 @@
+# Verification of Linux wheels (auditwheel show), installed with --require-hashes. Versions are
+# pinned and at least two weeks old (auditwheel 6.8.2: 2026-08-30; pyelftools 0.33: 2026-05-29;
+# packaging 26.4: 2026-11-23).
+auditwheel==6.8.2 \
+    --hash=sha256:05fd2dd4b743217cd5f66066adc95b03a079424b1f0a878ad1e40fe2cdea4704
+pyelftools==0.33 \
+    --hash=sha256:f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2

@@ -56,3 +56,5 @@ See [SECURITY.md](SECURITY.md). Vulnerabilities in the Rust core are reported to
 ## License
 
 Apache-2.0.
+
+Built by a person with AI: see [who is behind it](https://pqcagility.dev/about/#who-is-behind-it).

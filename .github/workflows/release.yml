@@ -1,0 +1,113 @@
+name: release
+
+# Publishes a version: pushing the tag v<version> (for example v0.1.0-beta.1 for the package version
+# 0.1.0b1) from a commit on main. The wheels workflow builds and tests one wheel per platform; the
+# wheels get signed build provenance and go to PyPI through trusted publishing (no stored token;
+# PyPI attaches its own attestations), then to a GitHub release.
+#
+# The `pypi` environment can require an approval before anything is published
+# (repository Settings > Environments).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Tag, version, and CI of the tagged commit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          submodules: true
+      - name: The tag names the package version, the pinned Rust core has the same version, and the commit is on main
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          # PEP 440 0.1.0b1 <-> tag v0.1.0-beta.1 (likewise alpha / rc).
+          expected=$(echo "$version" | sed -E 's/^([0-9.]+)a([0-9]+)$/\1-alpha.\2/; s/^([0-9.]+)b([0-9]+)$/\1-beta.\2/; s/^([0-9.]+)rc([0-9]+)$/\1-rc.\2/')
+          [ "$GITHUB_REF_NAME" = "v$expected" ] || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+          rust=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)
+          [ "$rust" = "$expected" ] || { echo "the pinned Rust core is $rust, not $expected"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tagged commit is not on main"; exit 1; }
+      - name: CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          c=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci --commit "$GITHUB_SHA" --event push \
+                --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
+          [ "${c:-0}" -ge 1 ] || { echo "ci has no successful run for $GITHUB_SHA"; exit 1; }
+
+  wheels:
+    needs: check
+    uses: ./.github/workflows/wheels.yml
+
+  attest:
+    name: Provenance and checksums
+    needs: wheels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - run: |
+          ls -l dist
+          [ "$(ls dist/*.whl | wc -l)" -eq 5 ] || { echo "expected 5 wheels"; exit 1; }
+          (cd dist && sha256sum *.whl > SHA256SUMS)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.whl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI (trusted publishing)
+    needs: attest
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - run: mkdir dist && cp release/*.whl dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    name: GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" $pre --verify-tag \
+            --title "PQC Agility for Python $GITHUB_REF_NAME" \
+            --notes "On PyPI as pqc-agility. Attached: one wheel per platform and SHA256SUMS. Verify provenance with: gh attestation verify <file> -R $GITHUB_REPOSITORY" \
+            release/*

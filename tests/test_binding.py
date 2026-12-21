@@ -514,9 +514,14 @@ class EngineModeCAndWire(unittest.TestCase):
     """Mode C subject fields and wire envelopes through the engine form (Rust adapters do the I/O)."""
 
     def test_subject_fields_and_wire_between_two_organizations(self):
+        role_env("PQCA_PY_WPOL", "pqca_pol", "pol-test-only")
         role_env("PQCA_PY_WPROV", "pqca_prov", "prov-test-only")
         role_env("PQCA_PY_WRT", "pqca_rt", "rt-test-only")
         sender, receiver, service = uuid7(), uuid7(), f"py-w-{uuid7()[24:]}"
+        # Both organizations follow NIST_FIPS (new key versions are checked against a profile).
+        with Provisioning(config("PQCA_PY_WPOL")) as admin:
+            for org in (sender, receiver):
+                admin.assign_profile("NIST_FIPS", "2026-01-01", actor(), org_id=org)
         with Provisioning(config("PQCA_PY_WPROV")) as prov:
             prov.add_key_version("py-subj", actor(), org_id=sender, subject_kek=True)
             prov.upsert_field_policy(

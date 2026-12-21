@@ -153,6 +153,11 @@ class WithPostgreSQL(unittest.TestCase):
                 normalization_rule="nfc_trim_lower",
             )
             self.assertGreaterEqual(prov.verify_audit_chain(), 2)
+            bom = prov.export_cbom()
+            self.assertEqual((bom["bomFormat"], bom["specVersion"]), ("CycloneDX", "1.6"))
+            self.assertIn("py-contact v1 (encryption)", [c["name"] for c in bom["components"]])
+            self.assertNotIn(org, str(bom))
+            self.assertIn(org, str(prov.export_cbom(include_tenants=True)))
 
         # Runtime: protect, search, open; tampering and record substitution fail closed.
         with Engine(config("PQCA_PY_RT", required=["AES-256-CTR", "ML-DSA-65", "HMAC-SHA512"], service_name=service)) as engine:

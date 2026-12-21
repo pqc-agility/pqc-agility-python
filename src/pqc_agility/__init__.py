@@ -392,6 +392,14 @@ class Provisioning(_Handle):
         """Evaluates active key versions against their profiles; records transition actions."""
         return self.call("evaluate_policy", {"as_of": as_of, "actor": actor.to_json()})
 
+    def export_cbom(self, *, include_tenants: bool = False, include_nodes: bool = False) -> dict:
+        """The live CBOM (CycloneDX 1.6) of the current keys, algorithms, and crypto modules.
+
+        Never contains key material or secret-store references. Tenant identifiers and node names
+        are left out unless asked for.
+        """
+        return self.call("export_cbom", {"include_tenants": include_tenants, "include_nodes": include_nodes})
+
     def verify_audit_chain(self) -> int:
         """Verifies the audit hash chain; returns the number of events."""
         return int(self.call("verify_audit_chain", {})["events"])

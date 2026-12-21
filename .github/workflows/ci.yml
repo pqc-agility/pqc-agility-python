@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  python:
+    name: Python package over the C ABI (PostgreSQL 19 over TLS, OpenBao, Secrets Manager emulator)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Start PostgreSQL 19 (TLS) and load the schema, policy pack, and test users
+        run: |
+          PW=$(openssl rand -hex 16)
+          echo "::add-mask::$PW"
+          echo "PQCA_CI_PG_ROOT_PW=$PW" >> "$GITHUB_ENV"
+          bash rust/ci/postgres-tls-certs.sh
+          echo "PQCA_TEST_PG_CA_FILE=/tmp/pg-tls/ca.crt" >> "$GITHUB_ENV"
+          docker run -d --name pqca-postgres -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=pqca -p 15432:5432 \
+            -v /tmp/pg-tls:/tls:ro postgres:19.0 -c ssl=on -c ssl_cert_file=/tls/server.crt \
+            -c ssl_key_file=/tls/server.key -c ssl_groups=X25519MLKEM768:X25519:prime256v1
+          for i in $(seq 1 90); do docker exec pqca-postgres env PGPASSWORD="$PW" psql -h127.0.0.1 -U postgres -d pqca -c "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+          for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.4/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
+            docker exec -i pqca-postgres env PGPASSWORD="$PW" psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -U postgres -d pqca < "$f"
+          done
+      - name: OpenBao with TLS, KV, and the database secrets engine
+        run: bash rust/ci/openbao-tls.sh
+      - name: Start the AWS Secrets Manager emulator (moto)
+        run: |
+          docker run -d --name moto -p 15000:5000 motoserver/moto:5.2.6
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:15000/ && break; sleep 1; done
+          echo "PQCA_TEST_AWS_SM_ENDPOINT=http://127.0.0.1:15000" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the native library from the pinned Rust core
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+      - name: Tests
+        run: |
+          python3 -m venv /tmp/pyenv
+          /tmp/pyenv/bin/pip install --quiet --only-binary=:all: --require-hashes -r requirements-test.txt
+          PYTHONPATH=src PQCA_LIBRARY="$PWD/rust/target/debug/libpqc_agility.so" \
+            /tmp/pyenv/bin/python -m unittest discover -s tests -v
+        env:
+          PQCA_TEST_PG_HOST: 127.0.0.1
+          PQCA_TEST_PG_PORT: "15432"

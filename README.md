@@ -1,0 +1,58 @@
+# PQC Agility for Python
+
+Post-quantum cryptographic agility for application data in Python: protect database fields,
+log fields, files, and messages between organizations with algorithms chosen by policy, not by
+code, so a deployment moves between algorithms without rewriting the application or its data.
+
+This package implements the [PQC Agility specification](https://github.com/pqc-agility/spec)
+(Blueprint v8.2). Today its cryptography and I/O come from the Rust core,
+[`pqc-agility-rust`](https://github.com/pqc-agility/pqc-agility-rust), through its C ABI (`cffi`,
+ABI mode, no compiler needed); a native backend on `cryptography` follows (Blueprint Section 6.4).
+
+**Status:** pre-release. Not yet on PyPI; wheels that bundle the native library are a release task.
+
+## Handles
+
+| Handle | Use | I/O |
+| :--- | :--- | :--- |
+| `Engine` | Runtime role of one service: fields, blind-index queries, log fields, Mode C subject fields, wire envelopes | The library's adapters (PostgreSQL, MySQL / MariaDB; Vault / OpenBao, AWS Secrets Manager; Vault Transit, AWS KMS) |
+| `Provisioning` | Key versions, field and wire-channel policies, counterparties, profiles, policy evaluation, audit-chain verification | As above |
+| `Core` | The sans-I/O core: the application resolves keys with its own drivers and SDKs (for example asynchronously) and passes them in once; fields, blind indexes, log fields, Mode C, wire envelopes, files; and single primitives for delegation | None |
+
+Every handle takes a deployment configuration
+([schema](https://github.com/pqc-agility/spec/blob/main/interfaces/schemas/deployment-config-v1.schema.json),
+[examples](https://github.com/pqc-agility/spec/tree/main/interfaces/examples/deployment)). Secrets
+(database passwords, tokens) come from the environment, never from the configuration. Calls
+block; in asyncio, run them with `asyncio.to_thread`. Failures raise `PqcaError` with a reason
+code and no secrets.
+
+```python
+from pqc_agility import Engine
+
+with Engine(config) as engine:
+    stored = engine.protect_field("customers", "email", [row_id], b"alice@example.com", org_id=org)
+    plaintext = engine.open_field("customers", "email", [row_id], stored)
+```
+
+## Building and testing
+
+```bash
+git clone --recurse-submodules https://github.com/pqc-agility/pqc-agility-python.git
+cd pqc-agility-python
+cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-test.txt
+PYTHONPATH=src PQCA_LIBRARY="$PWD/rust/target/debug/libpqc_agility.so" .venv/bin/python -m unittest discover -s tests -v
+```
+
+The `rust` submodule pins the Rust core (which pins the specification); updates move the pin
+explicitly. Tests that need PostgreSQL, OpenBao, or the Secrets Manager emulator are skipped
+unless their environment variables are set; CI runs all of them (see `.github/workflows/ci.yml`).
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Vulnerabilities in the Rust core are reported to
+[`pqc-agility-rust`](https://github.com/pqc-agility/pqc-agility-rust/security).
+
+## License
+
+Apache-2.0.

@@ -21,7 +21,9 @@ import pqc_agility
 from pqc_agility import Actor, Core, Engine, PqcaError, Provisioning
 from pqc_agility._ffi import CDEF
 
-HEADER = Path(__file__).resolve().parents[3] / "crates" / "pqc-agility-ffi" / "include" / "pqc_agility.h"
+# The Rust repository, pinned as the `rust` submodule (PQCA_RUST_DIR overrides it).
+RUST = Path(os.environ.get("PQCA_RUST_DIR") or Path(__file__).resolve().parents[1] / "rust")
+HEADER = RUST / "crates" / "pqc-agility-ffi" / "include" / "pqc_agility.h"
 ACTOR_ID = "0190f1a2-0000-7000-8000-000000000001"
 
 
@@ -60,7 +62,7 @@ class WithoutDatabase(unittest.TestCase):
         self.assertIn("development", e.exception.message)
 
     def test_spec_deployment_examples(self):
-        examples = HEADER.parents[3] / "spec" / "interfaces" / "examples" / "deployment"
+        examples = RUST / "spec" / "interfaces" / "examples" / "deployment"
         invalid = sorted((examples / "invalid").glob("*.json"))
         self.assertGreaterEqual(len(invalid), 4)
         for path in invalid:

@@ -34,6 +34,17 @@ with Engine(config) as engine:
     plaintext = engine.open_field("customers", "email", [row_id], stored)
 ```
 
+## Examples
+
+Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 over TLS and shown in the [guides](https://pqcagility.dev/docs/guides/): `fields` (setup, protect, search, open), `envelope` (the public-key envelope), `messages` (two organizations), `cbom` (the live CBOM), `files` and `core` (no database). Each part connects as its own database user. To run them on your computer, with Docker or nerdctl and the native library built (see below):
+
+```sh
+PQCA_LIBRARY=rust/target/debug/libpqc_agility.so examples/run.sh            # every example
+RUNTIME=nerdctl PQCA_LIBRARY=... examples/run.sh messages
+```
+
+Erasure and key rotation are not yet available in Python; see the Rust tab of those guides.
+
 ## Building and testing
 
 ```bash

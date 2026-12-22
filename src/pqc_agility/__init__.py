@@ -153,7 +153,17 @@ class Engine(_Handle):
         row_version: Optional[int] = None,
     ) -> dict:
         """Encrypts and signs a field value; returns the stored form (ciphertext, signature,
-        blind index, key binding) for the application to write."""
+        blind index, key binding) for the application to write.
+
+        Example::
+
+            engine = Engine(json.load(open("pqc-agility.json")))
+            stored = engine.protect_field("customers", "email", [customer_id], b"alice@example.com", org_id=org_id)
+            # Write stored["ciphertext"], stored["signature"], stored["blind_index"], and the key
+            # binding to the row's columns.
+
+        Guide: https://pqcagility.dev/docs/guides/fields/
+        """
         return self.call(
             "protect_field",
             {
@@ -174,7 +184,15 @@ class Engine(_Handle):
         value: dict,
         row_version: Optional[int] = None,
     ) -> bytes:
-        """Verifies, then decrypts a stored value of this record and column."""
+        """Verifies, then decrypts a stored value of this record and column.
+
+        Example::
+
+            # `value` is the stored form read back from the row (as protect_field returned it).
+            plaintext = engine.open_field("customers", "email", [customer_id], value)
+
+        Guide: https://pqcagility.dev/docs/guides/fields/
+        """
         r = self.call(
             "open_field",
             {
@@ -190,7 +208,17 @@ class Engine(_Handle):
     def blind_index_query(
         self, table: str, column: str, value: str, org_id: Optional[str] = None
     ) -> list:
-        """Blind indexes to search a column for ``value``, one per usable key version."""
+        """Blind indexes to search a column for ``value``, one per usable key version.
+
+        Example::
+
+            # One value per usable key version; " Alice@Example.com" finds "alice@example.com"
+            # when the field policy normalizes with nfc_trim_lower.
+            search = engine.blind_index_query("customers", "email", " Alice@Example.com", org_id=org_id)
+            # SELECT ... FROM customers WHERE org_id = %s AND email_bi = ANY(%s)
+
+        Guide: https://pqcagility.dev/docs/guides/fields/
+        """
         r = self.call(
             "blind_index_query", {"table": table, "column": column, "value": value, "org_id": org_id}
         )
@@ -208,7 +236,17 @@ class Engine(_Handle):
         row_version: Optional[int] = None,
     ) -> dict:
         """Mode C: encrypts with the data subject's key (created on first use, wrapped by the
-        configured key-encryption key) and signs with the purpose key version."""
+        configured key-encryption key) and signs with the purpose key version.
+
+        Example::
+
+            stored = engine.protect_subject_field("customers", "tax_id", [customer_id], b"ABCDE1234F",
+                                                  data_subject_id=customer_id, org_id=org_id)
+            plaintext = engine.open_subject_field("customers", "tax_id", [customer_id], stored,
+                                                  data_subject_id=customer_id)
+
+        Guide: https://pqcagility.dev/docs/guides/erasure/
+        """
         return self.call(
             "protect_subject_field",
             {"table": table, "column": column, "record_pk": list(record_pk), "row_version": row_version,
@@ -247,7 +285,17 @@ class Engine(_Handle):
         sequence: Optional[int] = None,
         internal_receiver_org_id: Optional[str] = None,
     ) -> str:
-        """Seals an outbound message under the channel policy; returns the envelope JSON text."""
+        """Seals an outbound message under the channel policy; returns the envelope JSON text.
+
+        Example::
+
+            envelope = engine.seal_wire("b2b", org_id=sender_org_id, counterparty_id=receiver_id,
+                                        endpoint="POST /v1/payments",
+                                        payload=b'{"amount":"10.00","currency":"EUR"}')
+            # Send `envelope` (JSON text) as the request body.
+
+        Guide: https://pqcagility.dev/docs/guides/messages/
+        """
         return self.call(
             "seal_wire",
             {"channel": channel, "org_id": org_id, "counterparty_id": counterparty_id,
@@ -260,14 +308,31 @@ class Engine(_Handle):
 
     def open_wire(self, envelope: str, channel: str, org_id: str, endpoint: Optional[str] = None) -> dict:
         """Opens an inbound envelope (Section 9.5 receiver order; replay state recorded only on
-        success). Returns ``sender_org_id``, ``message_id``, ``sequence``, and ``payload``."""
+        success). Returns ``sender_org_id``, ``message_id``, ``sequence``, and ``payload``.
+
+        Example::
+
+            opened = engine.open_wire(request_body, "b2b", org_id=receiver_org_id, endpoint="POST /v1/payments")
+            print(opened["sender_org_id"], opened["payload"])
+
+        Guide: https://pqcagility.dev/docs/guides/messages/
+        """
         r = self.call("open_wire", {"envelope": envelope, "channel": channel, "org_id": org_id,
                                     "endpoint": endpoint})
         r["payload"] = base64.b64decode(r.pop("payload_b64"))
         return r
 
     def public_keys(self, key_label: str, key_version: int, org_id: Optional[str] = None) -> dict:
-        """This organization's public keys of a key version, to give to partners."""
+        """This organization's public keys of a key version, to give to partners.
+
+        Example::
+
+            # Read from the key metadata only: no private key is loaded.
+            keys = engine.public_keys("payments-in", 1, org_id=org_id)
+            # Give `keys` to the partner, who registers them with Provisioning.import_counterparty_keys.
+
+        Guide: https://pqcagility.dev/docs/guides/messages/
+        """
         return self.call("public_keys", {"org_id": org_id, "key_label": key_label, "key_version": key_version})
 
     def invalidate_counterparty(self, counterparty_id: str) -> None:
@@ -298,7 +363,19 @@ class Provisioning(_Handle):
         blind_index_algorithm: Optional[str] = None,
         subject_kek: bool = False,
     ) -> dict:
-        """Adds the next key version of a label (lock-step); returns its binding."""
+        """Adds the next key version of a label (lock-step); returns its binding.
+
+        Example::
+
+            provisioning = Provisioning(config)  # connects as the provisioning database user
+            actor = Actor(actor_id=admin_id, correlation_id=request_id, request_ref="CHG-1001")
+            binding = provisioning.add_key_version("customer-pii", actor, org_id=org_id,
+                                                   ds_algorithm="HMAC-SHA512",
+                                                   blind_index_algorithm="HMAC-SHA512")
+            print(binding["key_version"])
+
+        Guide: https://pqcagility.dev/docs/guides/fields/
+        """
         return self.call(
             "add_key_version",
             {
@@ -356,7 +433,17 @@ class Provisioning(_Handle):
     ) -> None:
         """Registers a partner's public keys: ``encryption`` (``cipher``, ``kem_algorithm``,
         ``public_key_b64``) and/or ``signature`` (``algorithm``, ``public_key_b64``), as
-        :meth:`Engine.public_keys` returns them."""
+        :meth:`Engine.public_keys` returns them.
+
+        Example::
+
+            partner = provisioning.register_counterparty(partner_org_id, "Partner Bank", actor, org_id=org_id)
+            keys = partner_engine.public_keys("payments-in", 1, org_id=partner_org_id)  # received from the partner
+            provisioning.import_counterparty_keys(partner, "payments-in", 1, actor,
+                                                  encryption=keys["encryption"], signature=keys["signature"])
+
+        Guide: https://pqcagility.dev/docs/guides/messages/
+        """
         self.call(
             "import_counterparty_keys",
             {"counterparty_id": counterparty_id, "key_label": key_label, "key_version": key_version,
@@ -370,13 +457,32 @@ class Provisioning(_Handle):
 
     def upsert_field_policy(self, actor: Actor, **policy: Any) -> None:
         """Inserts or updates a field policy (``service_name``, ``table_name``, ``column_name``,
-        ``classification``, ``key_label``, and optional settings)."""
+        ``classification``, ``key_label``, and optional settings).
+
+        Example::
+
+            provisioning.upsert_field_policy(
+                actor,
+                service_name="customer-service", table_name="customers", column_name="email",
+                classification="sensitive_searchable", key_label="customer-pii",
+                blind_index_mode="standalone", normalization_rule="nfc_trim_lower",
+            )
+
+        Guide: https://pqcagility.dev/docs/guides/fields/
+        """
         self.call("upsert_field_policy", {**policy, "actor": actor.to_json()})
 
     def assign_profile(
         self, profile_name: str, effective_from: str, actor: Actor, org_id: Optional[str] = None
     ) -> str:
-        """Assigns a policy profile to a tenant (or as the default when ``org_id`` is None)."""
+        """Assigns a policy profile to a tenant (or as the default when ``org_id`` is None).
+
+        Example::
+
+            provisioning.assign_profile("NIST_FIPS", "2026-01-01", actor, org_id=org_id)
+
+        Guide: https://pqcagility.dev/docs/guides/fields/
+        """
         r = self.call(
             "assign_profile",
             {
@@ -397,11 +503,24 @@ class Provisioning(_Handle):
 
         Never contains key material or secret-store references. Tenant identifiers and node names
         are left out unless asked for.
+
+
+        Example::
+
+            cbom = provisioning.export_cbom()
+            json.dump(cbom, open("live-cbom.json", "w"))
+
+        Guide: https://pqcagility.dev/docs/guides/cbom/
         """
         return self.call("export_cbom", {"include_tenants": include_tenants, "include_nodes": include_nodes})
 
     def verify_audit_chain(self) -> int:
-        """Verifies the audit hash chain; returns the number of events."""
+        """Verifies the audit hash chain; returns the number of events.
+
+        Example::
+
+            events = provisioning.verify_audit_chain()  # raises if an event was altered or removed
+        """
         return int(self.call("verify_audit_chain", {})["events"])
 
 
@@ -462,7 +581,27 @@ class Core(_Handle):
         row_version: Optional[int] = None,
     ) -> dict:
         """Encrypts and signs a field value; returns ``binding``, ``ciphertext_b64``,
-        ``signature_b64``, ``blind_index_b64``, and ``row_version``."""
+        ``signature_b64``, ``blind_index_b64``, and ``row_version``.
+
+        Example (runs as a doctest):
+
+        >>> import secrets
+        >>> core = Core({"config_version": 1, "profile": "development", "io": "native"})
+        >>> b = {"org_id": "0190f1a2-0000-7000-8000-00000000000a", "key_label": "customer-pii", "key_version": 1}
+        >>> secret = lambda n: base64.b64encode(secrets.token_bytes(n)).decode()
+        >>> keys = core.import_field_keys(
+        ...     {"binding": b, "status": "active", "cipher": "AES-256-CTR", "mode": "symmetric", "key_b64": secret(32)},
+        ...     {"binding": b, "status": "active", "algorithm": "HMAC-SHA512", "secret_b64": secret(64)})
+        >>> value = core.protect_field(keys, "customers", "email", ["c-1"], b"alice@example.com")
+        >>> core.open_field(keys, "customers", "email", ["c-1"], value)
+        b'alice@example.com'
+        >>> core.open_field(keys, "customers", "email", ["c-2"], value)  # moved to another row
+        Traceback (most recent call last):
+          ...
+        pqc_agility.PqcaError: ...
+
+        Guide: https://pqcagility.dev/docs/guides/fields/
+        """
         return self.call(
             "protect_field",
             {
@@ -543,7 +682,28 @@ class Core(_Handle):
     def seal_file(self, keys_id: str, file_id: str, src, dst, chunk_size: int = 1024 * 1024) -> dict:
         """Seals the readable binary stream ``src`` into ``dst``; returns ``file_id``,
         ``binding``, ``file_signature_b64``, ``chunk_count``, and ``plaintext_length``.
-        ``chunk_size`` is a multiple of 16, at most 8 MiB."""
+        ``chunk_size`` is a multiple of 16, at most 8 MiB.
+
+        Example (runs as a doctest):
+
+        >>> import io, secrets
+        >>> core = Core({"config_version": 1, "profile": "development", "io": "native"})
+        >>> b = {"org_id": "0190f1a2-0000-7000-8000-00000000000a", "key_label": "documents", "key_version": 1}
+        >>> secret = lambda n: base64.b64encode(secrets.token_bytes(n)).decode()
+        >>> keys = core.import_field_keys(
+        ...     {"binding": b, "status": "active", "cipher": "AES-256-CTR", "mode": "symmetric", "key_b64": secret(32)},
+        ...     {"binding": b, "status": "active", "algorithm": "HMAC-SHA512", "secret_b64": secret(64)})
+        >>> document = secrets.token_bytes(3 * 4096 + 7)
+        >>> sealed = io.BytesIO()
+        >>> info = core.seal_file(keys, "0190f1a2-0000-7000-8000-0000000000f1", io.BytesIO(document), sealed, chunk_size=4096)
+        >>> int(info["chunk_count"])  # 64-bit numbers arrive as strings
+        4
+        >>> opened = io.BytesIO()
+        >>> core.open_file(keys, sealed, opened) == len(document) and opened.getvalue() == document
+        True
+
+        Guide: https://pqcagility.dev/docs/guides/files/
+        """
         start = self.call("seal_file_start", {"keys_id": keys_id, "file_id": file_id, "chunk_size": chunk_size})
         state = start["file_state_id"]
         try:
@@ -694,7 +854,18 @@ class Core(_Handle):
         return base64.b64decode(r["secret_b64"]), (base64.b64decode(pk) if pk else None)
 
     def kem_encapsulate(self, algorithm: str, public_key: bytes) -> tuple:
-        """(ciphertext, shared secret); X25519MLKEM768 returns the ML-KEM then the X25519 secret."""
+        """(ciphertext, shared secret); X25519MLKEM768 returns the ML-KEM then the X25519 secret.
+
+        Example (runs as a doctest):
+
+        >>> core = Core({"config_version": 1, "profile": "development", "io": "native"})
+        >>> private_key, public_key = core.generate_key("ML-KEM-768")
+        >>> ciphertext, sender_secret = core.kem_encapsulate("ML-KEM-768", public_key)
+        >>> core.kem_decapsulate("ML-KEM-768", private_key, ciphertext) == sender_secret
+        True
+
+        Guide: https://pqcagility.dev/docs/guides/core/
+        """
         r = self.call("kem_encapsulate", {"algorithm": algorithm, "public_key_b64": _b64(public_key)})
         return base64.b64decode(r["ciphertext_b64"]), base64.b64decode(r["shared_secret_b64"])
 
@@ -707,7 +878,21 @@ class Core(_Handle):
         return base64.b64decode(r["shared_secret_b64"])
 
     def sign(self, algorithm: str, private_key: bytes, message: bytes, context: bytes = b"") -> bytes:
-        """A signature (ML-DSA, SLH-DSA, or an RFC 10073 composite)."""
+        """A signature (ML-DSA, SLH-DSA, or an RFC 10073 composite).
+
+        Example (runs as a doctest):
+
+        >>> core = Core({"config_version": 1, "profile": "development", "io": "native"})
+        >>> private_key, public_key = core.generate_key("ML-DSA-65")
+        >>> message = b"Pay 10.00 EUR to account 12345"
+        >>> signature = core.sign("ML-DSA-65", private_key, message)
+        >>> core.verify("ML-DSA-65", public_key, message, signature)
+        True
+        >>> core.verify("ML-DSA-65", public_key, b"Pay 99.00 EUR to account 12345", signature)
+        False
+
+        Guide: https://pqcagility.dev/docs/guides/core/
+        """
         r = self.call(
             "sign",
             {"algorithm": algorithm, "private_key_b64": _b64(private_key), "message_b64": _b64(message),

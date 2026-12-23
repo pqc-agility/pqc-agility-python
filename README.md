@@ -25,7 +25,9 @@ Every handle takes a deployment configuration
 [examples](https://github.com/pqc-agility/spec/tree/main/interfaces/examples/deployment)). Secrets
 (database passwords, tokens) come from the environment, never from the configuration. Calls
 block; in asyncio, run them with `asyncio.to_thread`. Failures raise `PqcaError` with a reason
-code and no secrets.
+code and no secrets. `Erasure` needs a native library released after 0.1.0-beta.4; from that
+release on, each handle also reports its operations, and a method whose operation the loaded
+library lacks raises reason `unsupported`.
 
 ```python
 from pqc_agility import Engine

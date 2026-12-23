@@ -86,6 +86,11 @@ class Actor:
         }
 
 
+# Each handle kind's operations as the loaded library reports them (see _Handle._operations).
+_NOT_ASKED = object()
+_operations: dict = {}
+
+
 class _Handle:
     _ctype = ""
 
@@ -116,6 +121,30 @@ class _Handle:
         handle = self._handle
         if handle is None:
             raise PqcaError("closed", "the handle is closed")
+        if operation != "operations":
+            known = _operations.get(self._ctype, _NOT_ASKED)
+            if known is _NOT_ASKED:
+                known = self._operations(handle)
+            if known is not None and operation not in known:
+                raise PqcaError(
+                    "unsupported",
+                    f"the native library {version()} has no {self._ctype} operation {operation}",
+                )
+        return self._raw(handle, operation, request)
+
+    def _operations(self, handle) -> Optional[frozenset]:
+        """The library's operations for this kind of handle, asked once per process; None for a
+        library that does not report them (0.1.0-beta.4 and older), which then gets every call."""
+        try:
+            known = frozenset(self._raw(handle, "operations", {})["operations"])
+        except PqcaError as e:
+            if e.reason != "invalid_request":
+                raise
+            known = None
+        _operations[self._ctype] = known
+        return known
+
+    def _raw(self, handle, operation: str, request: dict) -> dict:
         resp = ffi.new("char **")
         err = ffi.new("char **")
         code = self._fn("call")(handle, _cstr(operation), _cstr(json.dumps(request)), resp, err)

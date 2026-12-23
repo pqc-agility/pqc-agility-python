@@ -8,6 +8,7 @@ the ``postgres`` CI job): provisioning and the engine end to end, each under its
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import os
 import re
@@ -46,6 +47,19 @@ class WithoutDatabase(unittest.TestCase):
     def test_declarations_match_the_header(self):
         header = HEADER.read_text(encoding="utf-8")
         self.assertEqual(declarations(CDEF), declarations(header))
+
+    def test_every_method_names_an_operation_of_the_library(self):
+        # Each method's self.call("name", ...) must be an operation the library lists for that
+        # handle (the operations are read from the Rust core, which refuses any other name).
+        lists = RUST.joinpath("crates", "pqc-agility-ffi", "src", "lib.rs").read_text(encoding="utf-8")
+        for cls in (c for c in pqc_agility._Handle.__subclasses__() if c.__module__ == "pqc_agility"):
+            kind = cls._ctype.removeprefix("pqca_").upper()
+            block = re.search(rf"pub const {kind}: &\[&str\] = &\[(.*?)\];", lists, re.S)
+            self.assertIsNotNone(block, kind)
+            listed = set(re.findall(r'"([a-z_]+)"', block.group(1)))
+            used = set(re.findall(r'self\.call\(\s*"([a-z_]+)"', inspect.getsource(cls)))
+            self.assertTrue(used, cls.__name__)
+            self.assertEqual(used - listed, set(), cls.__name__)
 
     def test_every_handle_in_the_header_has_a_class(self):
         # A handle the core adds (typedef struct pqca_x pqca_x) must get a class here too.
@@ -378,6 +392,16 @@ class KeysInAwsSecretsManager(unittest.TestCase):
 
 class SansIoCore(unittest.TestCase):
     """The sans-I/O core: keys resolved by the application, no database."""
+
+    def test_operations_are_reported_and_others_refused(self):
+        with Core({"config_version": 1, "profile": "development", "io": "native"}) as core:
+            r = core.call("operations", {})
+            self.assertIn("protect_field", r["operations"])
+            self.assertRegex(r["abi"], r"^\d+\.\d+$")
+            with self.assertRaises(PqcaError) as e:
+                core.call("not_an_operation", {})
+            self.assertEqual(e.exception.reason, "unsupported")
+            self.assertIn("not_an_operation", e.exception.message)
 
     def test_fields_blind_indexes_log_fields_and_release(self):
         b = {"org_id": uuid7(), "key_label": "py-core", "key_version": 1}

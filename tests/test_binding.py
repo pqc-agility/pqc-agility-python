@@ -46,7 +46,14 @@ class WithoutDatabase(unittest.TestCase):
     def test_declarations_match_the_header(self):
         header = HEADER.read_text(encoding="utf-8")
         self.assertEqual(declarations(CDEF), declarations(header))
-        self.assertEqual(len(declarations(CDEF)), 14)
+
+    def test_every_handle_in_the_header_has_a_class(self):
+        # A handle the core adds (typedef struct pqca_x pqca_x) must get a class here too.
+        header = HEADER.read_text(encoding="utf-8")
+        handles = set(re.findall(r"typedef struct (pqca_[a-z_]+) \1;", header))
+        classes = {c._ctype for c in pqc_agility._Handle.__subclasses__() if c.__module__ == "pqc_agility"}
+        self.assertTrue(handles)
+        self.assertEqual(handles, classes)
 
     def test_version(self):
         self.assertRegex(pqc_agility.version(), r"^\d+\.\d+\.\d+")

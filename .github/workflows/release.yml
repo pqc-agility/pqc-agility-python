@@ -25,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
           submodules: true
       - name: The tag names the package version, the pinned Rust core has the same version, and the commit is on main

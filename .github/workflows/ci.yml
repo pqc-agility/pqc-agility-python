@@ -16,8 +16,9 @@ jobs:
     name: Python package over the C ABI (PostgreSQL 19 over TLS, OpenBao, Secrets Manager emulator)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           submodules: recursive
       - name: Start PostgreSQL 19 (TLS) and load the schema, policy pack, and test users
         run: |
@@ -40,7 +41,9 @@ jobs:
           docker run -d --name moto -p 15000:5000 motoserver/moto:5.2.6
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:15000/ && break; sleep 1; done
           echo "PQCA_TEST_AWS_SM_ENDPOINT=http://127.0.0.1:15000" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-15
+        with:
+          toolchain: stable
       - name: Build the native library from the pinned Rust core
         run: cargo build --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
       - name: Tests

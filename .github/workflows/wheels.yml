@@ -45,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           submodules: recursive
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -58,7 +59,9 @@ jobs:
             . "$HOME/.cargo/env"
             cargo build --release --locked --manifest-path rust/Cargo.toml -p pqc-agility-ffi
           '
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-15
+        with:
+          toolchain: stable
         if: ${{ !matrix.image }}
       - name: Build the native library
         if: ${{ !matrix.image }}

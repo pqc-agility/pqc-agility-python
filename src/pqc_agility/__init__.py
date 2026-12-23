@@ -69,6 +69,14 @@ def _cstr(s: str):
     return ffi.new("char[]", s.encode("utf-8"))
 
 
+def _read_exactly(stream, length: int) -> bytes:
+    """Reads exactly ``length`` bytes of a sealed object, or raises invalid_request."""
+    data = stream.read(length)
+    if len(data) != length:
+        raise PqcaError("invalid_request", "the sealed object is truncated")
+    return data
+
+
 @dataclass(frozen=True)
 class Actor:
     """Who acts, for audit and approvals (canonical lowercase UUIDs)."""
@@ -1035,16 +1043,20 @@ class Core(_Handle):
         """Verifies and opens a sealed object from the seekable binary stream ``src`` into
         ``dst``; returns the plaintext length. The file signature is verified before any
         decryption, and each chunk is checked before its plaintext is written."""
-        src.seek(0)
-        head = src.read(8)
-        plen = self.call("file_prefix_length", {"head_b64": _b64(head)})["length"]
         end = src.seek(0, 2)
-        src.seek(end - 8)
-        flen = int(self.call("file_footer_length", {"tail_b64": _b64(src.read(8))})["length"])
+        if end < 16:
+            raise PqcaError("invalid_request", "the sealed object is too short")
         src.seek(0)
-        prefix = src.read(plen)
+        plen = int(self.call("file_prefix_length", {"head_b64": _b64(_read_exactly(src, 8))})["length"])
+        src.seek(end - 8)
+        flen = int(self.call("file_footer_length", {"tail_b64": _b64(_read_exactly(src, 8))})["length"])
+        # Lengths read from the object must fit inside it before they are used to seek.
+        if plen + flen + 8 > end:
+            raise PqcaError("invalid_request", "the sealed object is truncated")
+        src.seek(0)
+        prefix = _read_exactly(src, plen)
         src.seek(end - 8 - flen)
-        footer = src.read(flen)
+        footer = _read_exactly(src, flen)
         info = self.call("open_file_start", {"keys_id": keys_id, "prefix_b64": _b64(prefix),
                                              "footer_b64": _b64(footer)})
         state = info["file_state_id"]
@@ -1052,7 +1064,7 @@ class Core(_Handle):
             for index in range(int(info["chunk_count"])):
                 loc = self.call("file_chunk_location", {"file_state_id": state, "index": index})
                 src.seek(int(loc["offset"]))
-                ct = src.read(int(loc["length"]))
+                ct = _read_exactly(src, int(loc["length"]))
                 r = self.call("open_file_chunk", {"file_state_id": state, "index": index, "ciphertext_b64": _b64(ct)})
                 dst.write(base64.b64decode(r["plaintext_b64"]))
         finally:

@@ -559,6 +559,32 @@ class SansIoFiles(unittest.TestCase):
             with self.assertRaises(PqcaError):
                 core.open_file(keys, _io.BytesIO(bytes(obj)), _io.BytesIO())
 
+    def test_open_refuses_short_and_inconsistent_objects(self):
+        # A footer length or size that does not fit the object is a PqcaError (invalid_request),
+        # never a ValueError or OverflowError from seeking, and nothing is written.
+        import io as _io
+        import struct
+        with Core({"config_version": 1, "profile": "development"}) as core:
+            b = {"org_id": uuid7(), "key_label": "docs", "key_version": 1}
+            keys = core.import_field_keys(
+                {"binding": b, "status": "active", "cipher": "AES-256-CTR", "mode": "symmetric",
+                 "key_b64": _b64s(secrets.token_bytes(32))},
+                {"binding": b, "status": "active", "algorithm": "HMAC-SHA512",
+                 "secret_b64": _b64s(secrets.token_bytes(64))})
+            sealed = _io.BytesIO()
+            core.seal_file(keys, uuid7(), _io.BytesIO(secrets.token_bytes(5000)), sealed, chunk_size=4096)
+            good = sealed.getvalue()
+            cases = [b"", good[:7], good[:15]]
+            for flen in (len(good) - 8, len(good), len(good) + 100, 2**63 - 1, 2**64 - 1):
+                cases.append(good[:-8] + struct.pack(">Q", flen))
+            cases.append(good[:len(good) // 2] + good[-8:])
+            for obj in cases:
+                out = _io.BytesIO()
+                with self.assertRaises(PqcaError) as e:
+                    core.open_file(keys, _io.BytesIO(obj), out)
+                self.assertIn(e.exception.reason, ("invalid_request", "value_malformed", "size_limit_exceeded"))
+                self.assertEqual(out.getvalue(), b"")
+
 
 @unittest.skipUnless(HOST and PORT, "PQCA_TEST_PG_HOST / PQCA_TEST_PG_PORT not set")
 class EngineModeCAndWire(unittest.TestCase):

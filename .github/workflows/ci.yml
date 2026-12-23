@@ -53,8 +53,11 @@ jobs:
           PQCA_TEST_PG_HOST: 127.0.0.1
           PQCA_TEST_PG_PORT: "15432"
       - name: The example programs (examples/), each part as its own database user
-        # Each example exits non-zero when a result or an expected refusal is wrong.
-        run: bash examples/run.sh
+        # Each example exits non-zero when a result or an expected refusal is wrong. The rotation
+        # example writes its rows with psycopg (requirements-examples.txt, hash-pinned).
+        run: |
+          /tmp/pyenv/bin/pip install --quiet --only-binary=:all: --require-hashes -r requirements-examples.txt
+          bash examples/run.sh
         env:
           CI: "1"
           PYTHON: /tmp/pyenv/bin/python

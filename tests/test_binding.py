@@ -46,7 +46,7 @@ class WithoutDatabase(unittest.TestCase):
     def test_declarations_match_the_header(self):
         header = HEADER.read_text(encoding="utf-8")
         self.assertEqual(declarations(CDEF), declarations(header))
-        self.assertEqual(len(declarations(CDEF)), 11)
+        self.assertEqual(len(declarations(CDEF)), 14)
 
     def test_version(self):
         self.assertRegex(pqc_agility.version(), r"^\d+\.\d+\.\d+")

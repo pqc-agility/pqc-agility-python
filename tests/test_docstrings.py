@@ -2,7 +2,7 @@
 
 ``Core`` examples are doctests: they run here (no database needed). ``Engine`` and
 ``Provisioning`` examples need a database, so they are checked without running: each parses,
-and every call on ``engine``, ``provisioning``, or ``core`` names a method that exists and
+and every call on ``engine``, ``provisioning``, ``erasure``, or ``core`` names a method that exists and
 passes arguments its signature accepts. A renamed method or parameter fails this test.
 """
 
@@ -13,9 +13,10 @@ import re
 import unittest
 
 import pqc_agility
-from pqc_agility import Core, Engine, Provisioning
+from pqc_agility import Core, Engine, Erasure, Provisioning
 
-RECEIVERS = {"engine": Engine, "partner_engine": Engine, "provisioning": Provisioning, "core": Core}
+RECEIVERS = {"engine": Engine, "partner_engine": Engine, "provisioning": Provisioning, "core": Core,
+             "erasure": Erasure}
 BLOCK = re.compile(r"Example::\n\n((?:(?: {4,}.*)?\n)+)")
 
 

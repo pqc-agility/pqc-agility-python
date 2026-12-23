@@ -30,7 +30,7 @@ from typing import Any, Optional, Sequence
 
 from ._ffi import ffi, lib
 
-__all__ = ["Actor", "Core", "Engine", "PqcaError", "Provisioning", "version"]
+__all__ = ["Actor", "Core", "Engine", "Erasure", "PqcaError", "Provisioning", "version"]
 
 
 class PqcaError(Exception):
@@ -264,7 +264,7 @@ class Engine(_Handle):
         row_version: Optional[int] = None,
     ) -> bytes:
         """Mode C: verifies, then unwraps the subject key and decrypts. Fails with
-        ``subject_erased`` once the data subject is erased."""
+        ``key_not_found`` once the data subject's key for the label is erased."""
         r = self.call(
             "open_subject_field",
             {"table": table, "column": column, "record_pk": list(record_pk), "row_version": row_version,
@@ -342,6 +342,90 @@ class Engine(_Handle):
     def clear_wire_cache(self) -> None:
         """Drops every cached wire record and key."""
         self.call("clear_wire_cache", {})
+
+    def rotate_batch(
+        self,
+        layout: dict,
+        table: str,
+        column: str,
+        target_version: int,
+        org_id: Optional[str] = None,
+        after: Optional[Sequence[str]] = None,
+        limit: int = 500,
+        target_env_prefix: Optional[str] = None,
+    ) -> dict:
+        """One batch of a rotation job: re-protects values under ``target_version`` and writes
+        them back (in place), or to the same layout in the database named by
+        ``target_env_prefix``. Returns ``rotated``, ``failed`` (record keys and reasons),
+        ``next_after``, and ``done``.
+
+        ``layout`` says where the values live: ``{"kind": "inline", "table", "pk_columns",
+        "fields": [{"column", "searchable"}]}`` (columns of the business table; optional
+        ``org_column`` (``None`` for single-tenant tables), ``subject_column``,
+        ``row_version_column``, and per field ``ds_column``, ``bi_column``, ``label_column`` with
+        ``version_column``), or ``{"kind": "sidecar", "table": "crypto_envelopes"}``. It is checked
+        against the database once and kept by the engine.
+
+        Example::
+
+            layout = {"kind": "inline", "table": "customers", "pk_columns": ["customer_id"],
+                      "fields": [{"column": "email", "searchable": True}]}
+            after = None
+            while True:
+                progress = engine.rotate_batch(layout, "customers", "email", 2, org_id=org_id,
+                                               after=after, limit=500)
+                if progress["done"]:
+                    break
+                after = progress["next_after"]
+
+        Guide: https://pqcagility.dev/docs/guides/rotation/
+        """
+        return self.call(
+            "rotate_batch",
+            {"layout": layout, "target_env_prefix": target_env_prefix, "table": table,
+             "column": column, "org_id": org_id, "target_version": target_version,
+             "after": list(after) if after is not None else None, "limit": limit},
+        )
+
+    def validate_batch(
+        self,
+        layout: dict,
+        table: str,
+        column: str,
+        target_version: int,
+        report: Optional[dict] = None,
+        org_id: Optional[str] = None,
+        after: Optional[Sequence[str]] = None,
+        limit: int = 500,
+        target_env_prefix: Optional[str] = None,
+    ) -> dict:
+        """One batch of the validation before cutover: compares the target with the source
+        (signatures, plaintext digests, blind indexes; never plaintext). Pass back the
+        ``report`` returned by the previous batch; the result is ``{"report", "checks"}``, where
+        ``checks`` is set on the last batch (``report["done"]``) for
+        :meth:`Provisioning.record_checks`.
+
+        Example::
+
+            report, after = None, None
+            while True:
+                result = engine.validate_batch(layout, "customers", "email", 2, report=report,
+                                               org_id=org_id, after=after)
+                report = result["report"]
+                if report["done"]:
+                    break
+                after = report["next_after"]
+            provisioning.record_checks(job_id, "customers", result["checks"], actor)
+
+        Guide: https://pqcagility.dev/docs/guides/rotation/
+        """
+        return self.call(
+            "validate_batch",
+            {"layout": layout, "target_env_prefix": target_env_prefix, "table": table,
+             "column": column, "org_id": org_id, "target_version": target_version,
+             "after": list(after) if after is not None else None, "limit": limit,
+             "report": report},
+        )
 
 
 class Provisioning(_Handle):
@@ -514,6 +598,64 @@ class Provisioning(_Handle):
         """
         return self.call("export_cbom", {"include_tenants": include_tenants, "include_nodes": include_nodes})
 
+    def plan_rotation(
+        self,
+        key_label: str,
+        from_version: int,
+        to_version: int,
+        source_replica_ref: str,
+        target_database_ref: str,
+        actor: Actor,
+        org_id: Optional[str] = None,
+    ) -> str:
+        """Plans a rotation job from one key version to the next; returns the job identifier.
+        A second person approves it (:meth:`approve_rotation`) before it starts.
+
+        Example::
+
+            job_id = provisioning.plan_rotation("customer-pii", 1, 2, "in-place", "in-place",
+                                                planner, org_id=org_id)
+            provisioning.approve_rotation(job_id, approver)  # a different person
+            provisioning.start_rotation(job_id, planner)
+            # ... engine.rotate_batch and engine.validate_batch, then:
+            provisioning.record_checks(job_id, "customers", checks, planner)
+            if provisioning.complete_validation(job_id, planner):
+                provisioning.cut_over(job_id, "validated", approver)
+
+        Guide: https://pqcagility.dev/docs/guides/rotation/
+        """
+        return self.call(
+            "plan_rotation",
+            {"org_id": org_id, "key_label": key_label, "from_version": from_version,
+             "to_version": to_version, "source_replica_ref": source_replica_ref,
+             "target_database_ref": target_database_ref, "actor": actor.to_json()},
+        )["job_id"]
+
+    def approve_rotation(self, job_id: str, actor: Actor) -> None:
+        """Approves a planned job; refused (``same_actor``) for the person who planned it."""
+        self.call("approve_rotation", {"job_id": job_id, "actor": actor.to_json()})
+
+    def start_rotation(self, job_id: str, actor: Actor) -> None:
+        """Starts an approved job (batches may run)."""
+        self.call("start_rotation", {"job_id": job_id, "actor": actor.to_json()})
+
+    def cancel_rotation(self, job_id: str, actor: Actor) -> None:
+        """Cancels a job before cutover."""
+        self.call("cancel_rotation", {"job_id": job_id, "actor": actor.to_json()})
+
+    def record_checks(self, job_id: str, table_name: str, checks: list, actor: Actor) -> None:
+        """Records the validation checks of one table (from :meth:`Engine.validate_batch`)."""
+        self.call("record_checks", {"job_id": job_id, "table_name": table_name, "checks": checks,
+                                    "actor": actor.to_json()})
+
+    def complete_validation(self, job_id: str, actor: Actor) -> bool:
+        """Ends validation; returns whether every recorded check passed."""
+        return bool(self.call("complete_validation", {"job_id": job_id, "actor": actor.to_json()})["passed"])
+
+    def cut_over(self, job_id: str, reason: str, actor: Actor) -> None:
+        """Cuts over after a passed validation: the old version stops being used."""
+        self.call("cut_over", {"job_id": job_id, "reason": reason, "actor": actor.to_json()})
+
     def verify_audit_chain(self) -> int:
         """Verifies the audit hash chain; returns the number of events.
 
@@ -522,6 +664,132 @@ class Provisioning(_Handle):
             events = provisioning.verify_audit_chain()  # raises if an event was altered or removed
         """
         return int(self.call("verify_audit_chain", {})["events"])
+
+
+class Erasure(_Handle):
+    """Retention-aware erasure (the erasure operator's database user). A label of a data
+    subject is erased only when no retention rule and no legal hold keeps it; the rest waits for
+    :meth:`process_due`, run daily."""
+
+    _open_fn = lib.pqca_erasure_open
+    _close_fn = lib.pqca_erasure_close
+    _call_fn = lib.pqca_erasure_call
+    _ctype = "pqca_erasure"
+
+    def set_retention(
+        self,
+        data_subject_id: str,
+        basis_ref: str,
+        actor: Actor,
+        org_id: Optional[str] = None,
+        key_label: Optional[str] = None,
+        until: Optional[str] = None,
+        trigger: Optional[str] = None,
+        days: Optional[int] = None,
+    ) -> str:
+        """Records a retention rule (``key_label`` ``None``: every label): keep until a date
+        (``until="YYYY-MM-DD"``), or for ``days`` after the application reports ``trigger``.
+        Returns the constraint identifier.
+
+        Example::
+
+            erasure = Erasure(config)  # connects as the erasure operator's database user
+            erasure.set_retention(customer_id, "AML record keeping", operator, org_id=org_id,
+                                  key_label="kyc-pii", until="2031-12-31")
+            decision = erasure.request_erasure(customer_id, "DSR-2026-001", "2026-12-22",
+                                               operator, org_id=org_id)
+            print(decision["erased"], decision["deferred"])
+            erased = erasure.process_due("2032-01-01", operator)  # the daily job
+
+        Guide: https://pqcagility.dev/docs/guides/erasure/
+        """
+        rule = {"until": until} if trigger is None else {"trigger": trigger, "days": days}
+        return self.call(
+            "set_retention",
+            {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
+             "basis_ref": basis_ref, "rule": rule, "actor": actor.to_json()},
+        )["constraint_id"]
+
+    def record_trigger(
+        self, data_subject_id: str, trigger_name: str, occurred_on: str, actor: Actor,
+        org_id: Optional[str] = None,
+    ) -> int:
+        """Records that the application's trigger occurred (e.g. ``loan_settled``); returns the
+        number of retention rules whose period now runs."""
+        return int(self.call(
+            "record_trigger",
+            {"org_id": org_id, "data_subject_id": data_subject_id, "trigger_name": trigger_name,
+             "occurred_on": occurred_on, "actor": actor.to_json()},
+        )["constraints"])
+
+    def release_retention(
+        self, data_subject_id: str, basis_ref: str, actor: Actor, org_id: Optional[str] = None,
+        key_label: Optional[str] = None,
+    ) -> int:
+        """Releases a retention rule (e.g. the obligation ended early); returns the number released."""
+        return int(self.call(
+            "release_retention",
+            {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
+             "basis_ref": basis_ref, "actor": actor.to_json()},
+        )["released"])
+
+    def set_legal_hold(
+        self, data_subject_id: str, reason: str, actor: Actor, org_id: Optional[str] = None,
+    ) -> int:
+        """Places a legal hold on every key of a data subject: erasure waits until it is
+        released. The reason must not contain personal data. Returns the number of keys held.
+
+        Example::
+
+            erasure.set_legal_hold(customer_id, "Litigation hold LH-12", operator, org_id=org_id)
+            erasure.release_legal_hold(customer_id, operator, org_id=org_id)
+
+        Guide: https://pqcagility.dev/docs/guides/erasure/
+        """
+        return int(self.call(
+            "set_legal_hold",
+            {"org_id": org_id, "data_subject_id": data_subject_id, "reason": reason,
+             "actor": actor.to_json()},
+        )["keys"])
+
+    def release_legal_hold(self, data_subject_id: str, actor: Actor, org_id: Optional[str] = None) -> int:
+        """Releases a legal hold; a waiting erasure runs at the next :meth:`process_due`.
+        Returns the number of keys released."""
+        return int(self.call(
+            "release_legal_hold",
+            {"org_id": org_id, "data_subject_id": data_subject_id, "actor": actor.to_json()},
+        )["keys"])
+
+    def request_erasure(
+        self, data_subject_id: str, request_ref: str, today: str, actor: Actor,
+        org_id: Optional[str] = None, key_label: Optional[str] = None,
+    ) -> dict:
+        """Requests erasure (``key_label`` ``None``: every label): erases what nothing keeps
+        and defers the rest. Returns ``request_id``, ``erased`` (labels), ``deferred`` (label,
+        ``until``, ``bases``, ``legal_hold``), and ``completed``."""
+        return self.call(
+            "request_erasure",
+            {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
+             "request_ref": request_ref, "today": today, "actor": actor.to_json()},
+        )
+
+    def process_due(self, today: str, actor: Actor, limit: int = 100) -> list:
+        """The daily job: erases deferred labels that nothing keeps any more (at most ``limit``
+        requests). Returns the labels erased, so the application can clear their blind indexes."""
+        return self.call("process_due", {"today": today, "limit": limit, "actor": actor.to_json()})["erased"]
+
+    def cancel_request(self, request_id: str, reason: str, actor: Actor) -> None:
+        """Cancels a pending request."""
+        self.call("cancel_request", {"request_id": request_id, "reason": reason, "actor": actor.to_json()})
+
+    def reinstate(self, data_subject_id: str, key_label: str, actor: Actor, org_id: Optional[str] = None) -> int:
+        """Lifts the tombstone of an erased label, so new values may be written under it again;
+        returns the number of tombstones lifted."""
+        return int(self.call(
+            "reinstate",
+            {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
+             "actor": actor.to_json()},
+        )["reinstated"])
 
 
 def _b64(b: bytes) -> str:

@@ -15,8 +15,9 @@ ABI mode, no compiler needed); a native backend on `cryptography` follows (Bluep
 
 | Handle | Use | I/O |
 | :--- | :--- | :--- |
-| `Engine` | Runtime role of one service: fields, blind-index queries, log fields, Mode C subject fields, wire envelopes | The library's adapters (PostgreSQL, MySQL / MariaDB; Vault / OpenBao, AWS Secrets Manager; Vault Transit, AWS KMS) |
-| `Provisioning` | Key versions, field and wire-channel policies, counterparties, profiles, policy evaluation, audit-chain verification | As above |
+| `Engine` | Runtime role of one service: fields, blind-index queries, log fields, Mode C subject fields, wire envelopes, rotation batches | The library's adapters (PostgreSQL, MySQL / MariaDB; Vault / OpenBao, AWS Secrets Manager; Vault Transit, AWS KMS) |
+| `Provisioning` | Key versions, field and wire-channel policies, counterparties, profiles, policy evaluation, audit-chain verification, rotation jobs | As above |
+| `Erasure` | Retention rules, legal holds, erasure requests, and the scheduled job (the erasure operator's database user) | As above |
 | `Core` | The sans-I/O core: the application resolves keys with its own drivers and SDKs (for example asynchronously) and passes them in once; fields, blind indexes, log fields, Mode C, wire envelopes, files; and single primitives for delegation | None |
 
 Every handle takes a deployment configuration
@@ -36,14 +37,12 @@ with Engine(config) as engine:
 
 ## Examples
 
-Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 over TLS and shown in the [guides](https://pqcagility.dev/docs/guides/): `fields` (setup, protect, search, open), `envelope` (the public-key envelope), `messages` (two organizations), `cbom` (the live CBOM), `files` and `core` (no database). Each part connects as its own database user. To run them on your computer, with Docker or nerdctl and the native library built (see below):
+Complete programs in [`examples/`](examples/), run in CI against PostgreSQL 19 over TLS and shown in the [guides](https://pqcagility.dev/docs/guides/): `fields` (setup, protect, search, open), `envelope` (the public-key envelope), `erasure` (retention rules, a legal hold, and the scheduled job), `rotation` (a rotation job with a second person's approval, checks, and cutover), `messages` (two organizations), `cbom` (the live CBOM), `files` and `core` (no database). Each part connects as its own database user. To run them on your computer, with Docker or nerdctl, the native library built (see below), and psycopg for the rotation example, which writes its own rows (`pip install "psycopg[binary]==3.3.10"`):
 
 ```sh
 PQCA_LIBRARY=rust/target/debug/libpqc_agility.so examples/run.sh            # every example
 RUNTIME=nerdctl PQCA_LIBRARY=... examples/run.sh messages
 ```
-
-Erasure and key rotation are not yet available in Python; see the Rust tab of those guides.
 
 ## Building and testing
 

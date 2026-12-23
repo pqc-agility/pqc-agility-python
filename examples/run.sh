@@ -2,6 +2,7 @@
 # Runs the examples against PostgreSQL 19 over TLS in a container on this machine, then removes it.
 # Usage: PQCA_LIBRARY=/path/to/libpqc_agility.so examples/run.sh [example ...]   (default: all)
 # RUNTIME=nerdctl uses nerdctl instead of docker; PYTHON picks the interpreter (default python3).
+# The rotation example writes its rows with psycopg (requirements-examples.txt).
 # In CI the database already runs: CI=1 skips starting it and uses PQCA_TEST_PG_* instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,9 +33,9 @@ if [ -z "${CI:-}" ]; then
   export PQCA_TEST_PG_HOST=127.0.0.1 PQCA_TEST_PG_PORT=$port PQCA_TEST_PG_CA_FILE=$ca
 fi
 
-# One database user per part: policy administration, provisioning, and the application (the test
-# users of rust/ci/postgres-test-users.sql).
-for role in POL:pqca_pol:pol PROV:pqca_prov:prov DB:pqca_rt:rt; do
+# One database user per part: policy administration, provisioning, erasure, and the application
+# (the test users of rust/ci/postgres-test-users.sql).
+for role in POL:pqca_pol:pol PROV:pqca_prov:prov ERASE:pqca_erase:erase DB:pqca_rt:rt; do
   IFS=: read -r prefix user word <<<"$role"
   for setting in HOST=$PQCA_TEST_PG_HOST PORT=$PQCA_TEST_PG_PORT USER=$user PASSWORD=$word-test-only \
     CA_FILE=$PQCA_TEST_PG_CA_FILE APP_SCHEMA=app_service_example ACTOR_ID=0190f1a2-0000-7000-8000-000000000001; do
@@ -42,7 +43,7 @@ for role in POL:pqca_pol:pol PROV:pqca_prov:prov DB:pqca_rt:rt; do
   done
 done
 examples=("$@")
-[ ${#examples[@]} -gt 0 ] || examples=(fields envelope messages cbom files core)
+[ ${#examples[@]} -gt 0 ] || examples=(fields envelope erasure rotation messages cbom files core)
 for example in "${examples[@]}"; do
   echo "== $example"
   PYTHONPATH=src "$py" "examples/$example.py"

@@ -19,6 +19,7 @@ CDEF = """
 
 typedef struct pqca_engine pqca_engine;
 typedef struct pqca_provisioning pqca_provisioning;
+typedef struct pqca_erasure pqca_erasure;
 typedef struct pqca_core pqca_core;
 
 const char *pqca_version(void);
@@ -32,6 +33,11 @@ int pqca_provisioning_open(const char *config_json, pqca_provisioning **out, cha
 void pqca_provisioning_close(pqca_provisioning *handle);
 int pqca_provisioning_call(const pqca_provisioning *handle, const char *operation,
                            const char *request_json, char **response_json, char **error_json);
+
+int pqca_erasure_open(const char *config_json, pqca_erasure **out, char **error_json);
+void pqca_erasure_close(pqca_erasure *handle);
+int pqca_erasure_call(const pqca_erasure *handle, const char *operation, const char *request_json,
+                      char **response_json, char **error_json);
 
 int pqca_core_open(const char *config_json, pqca_core **out, char **error_json);
 void pqca_core_close(pqca_core *core);

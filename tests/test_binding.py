@@ -51,6 +51,16 @@ class WithoutDatabase(unittest.TestCase):
     def test_version(self):
         self.assertRegex(pqc_agility.version(), r"^\d+\.\d+\.\d+")
 
+    def test_missing_functions_are_refused_on_use(self):
+        # An older native library lacks newer handles' functions (the erasure ones arrived after
+        # 0.1.0-beta.4): the package still imports, and only that handle is refused.
+        class Missing(pqc_agility._Handle):
+            _ctype = "pqca_not_in_this_library"
+
+        with self.assertRaises(PqcaError) as e:
+            Missing({})
+        self.assertEqual(e.exception.reason, "unsupported")
+
     def test_configuration_errors(self):
         with self.assertRaises(PqcaError) as e:
             Engine({"service_name": "x"})

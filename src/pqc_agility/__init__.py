@@ -87,19 +87,29 @@ class Actor:
 
 
 class _Handle:
-    _open_fn: Any = None
-    _close_fn: Any = None
-    _call_fn: Any = None
     _ctype = ""
 
+    @classmethod
+    def _fn(cls, name: str):
+        """The handle's C function, looked up on first use: a library older than this package may
+        lack a handle's functions (the erasure ones arrived after 0.1.0-beta.4)."""
+        try:
+            return getattr(lib, f"{cls._ctype}_{name}")
+        except AttributeError:
+            raise PqcaError(
+                "unsupported", f"the native library has no {cls._ctype}_{name} (too old for this package)"
+            ) from None
+
     def __init__(self, config: dict):
+        self._handle = None
+        self._lock = threading.Lock()  # guards close only; calls run concurrently
+        open_fn = self._fn("open")
         out = ffi.new(f"{self._ctype} **")
         err = ffi.new("char **")
-        code = type(self)._open_fn(_cstr(json.dumps(config)), out, err)
+        code = open_fn(_cstr(json.dumps(config)), out, err)
         if code != lib.PQCA_OK:
             _raise(code, err[0])
         self._handle = out[0]
-        self._lock = threading.Lock()  # guards close only; calls run concurrently
 
     def call(self, operation: str, request: dict) -> dict:
         """Runs a named operation with a JSON-compatible request; returns the response."""
@@ -108,7 +118,7 @@ class _Handle:
             raise PqcaError("closed", "the handle is closed")
         resp = ffi.new("char **")
         err = ffi.new("char **")
-        code = type(self)._call_fn(handle, _cstr(operation), _cstr(json.dumps(request)), resp, err)
+        code = self._fn("call")(handle, _cstr(operation), _cstr(json.dumps(request)), resp, err)
         if code != lib.PQCA_OK:
             _take(resp[0])
             _raise(code, err[0])
@@ -119,7 +129,7 @@ class _Handle:
         """Releases the handle; no call may be running on it."""
         with self._lock:
             if self._handle is not None:
-                type(self)._close_fn(self._handle)
+                self._fn("close")(self._handle)
                 self._handle = None
 
     def __enter__(self):
@@ -138,9 +148,6 @@ class _Handle:
 class Engine(_Handle):
     """The runtime engine of one service."""
 
-    _open_fn = lib.pqca_engine_open
-    _close_fn = lib.pqca_engine_close
-    _call_fn = lib.pqca_engine_call
     _ctype = "pqca_engine"
 
     def protect_field(
@@ -431,9 +438,6 @@ class Engine(_Handle):
 class Provisioning(_Handle):
     """The provisioning service (provisioning or policy administration credential)."""
 
-    _open_fn = lib.pqca_provisioning_open
-    _close_fn = lib.pqca_provisioning_close
-    _call_fn = lib.pqca_provisioning_call
     _ctype = "pqca_provisioning"
 
     def add_key_version(
@@ -671,9 +675,6 @@ class Erasure(_Handle):
     subject is erased only when no retention rule and no legal hold keeps it; the rest waits for
     :meth:`process_due`, run daily."""
 
-    _open_fn = lib.pqca_erasure_open
-    _close_fn = lib.pqca_erasure_close
-    _call_fn = lib.pqca_erasure_call
     _ctype = "pqca_erasure"
 
     def set_retention(
@@ -819,9 +820,6 @@ class Core(_Handle):
     ``blind_index`` keys. Material is in the stored formats of Blueprint Section 9.2, Base64.
     """
 
-    _open_fn = lib.pqca_core_open
-    _close_fn = lib.pqca_core_close
-    _call_fn = lib.pqca_core_call
     _ctype = "pqca_core"
 
     def import_field_keys(

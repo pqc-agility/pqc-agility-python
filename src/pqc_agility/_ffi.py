@@ -17,35 +17,39 @@ CDEF = """
 #define PQCA_ERROR 1
 #define PQCA_INVALID_ARGUMENT 2
 
-typedef struct pqca_engine pqca_engine;
-typedef struct pqca_provisioning pqca_provisioning;
-typedef struct pqca_erasure pqca_erasure;
-typedef struct pqca_core pqca_core;
+typedef uint64_t pqca_engine;
+typedef uint64_t pqca_provisioning;
+typedef uint64_t pqca_erasure;
+typedef uint64_t pqca_core;
 
 const char *pqca_version(void);
+int pqca_abi_major(void);
 
-int pqca_engine_open(const char *config_json, pqca_engine **out, char **error_json);
-void pqca_engine_close(pqca_engine *engine);
-int pqca_engine_call(const pqca_engine *engine, const char *operation, const char *request_json,
+int pqca_engine_open(const char *config_json, pqca_engine *out, char **error_json);
+void pqca_engine_close(pqca_engine engine);
+int pqca_engine_call(pqca_engine engine, const char *operation, const char *request_json,
                      char **response_json, char **error_json);
 
-int pqca_provisioning_open(const char *config_json, pqca_provisioning **out, char **error_json);
-void pqca_provisioning_close(pqca_provisioning *handle);
-int pqca_provisioning_call(const pqca_provisioning *handle, const char *operation,
+int pqca_provisioning_open(const char *config_json, pqca_provisioning *out, char **error_json);
+void pqca_provisioning_close(pqca_provisioning handle);
+int pqca_provisioning_call(pqca_provisioning handle, const char *operation,
                            const char *request_json, char **response_json, char **error_json);
 
-int pqca_erasure_open(const char *config_json, pqca_erasure **out, char **error_json);
-void pqca_erasure_close(pqca_erasure *handle);
-int pqca_erasure_call(const pqca_erasure *handle, const char *operation, const char *request_json,
+int pqca_erasure_open(const char *config_json, pqca_erasure *out, char **error_json);
+void pqca_erasure_close(pqca_erasure handle);
+int pqca_erasure_call(pqca_erasure handle, const char *operation, const char *request_json,
                       char **response_json, char **error_json);
 
-int pqca_core_open(const char *config_json, pqca_core **out, char **error_json);
-void pqca_core_close(pqca_core *core);
-int pqca_core_call(const pqca_core *core, const char *operation, const char *request_json,
+int pqca_core_open(const char *config_json, pqca_core *out, char **error_json);
+void pqca_core_close(pqca_core core);
+int pqca_core_call(pqca_core core, const char *operation, const char *request_json,
                    char **response_json, char **error_json);
 
 void pqca_string_free(char *s);
 """
+
+# The C ABI major version this package is written for (PQCA_ABI_MAJOR in the header).
+ABI_MAJOR = 2
 
 ffi = FFI()
 ffi.cdef(CDEF)
@@ -73,4 +77,20 @@ def _locate() -> str:
     )
 
 
-lib = ffi.dlopen(_locate())
+def _load():
+    """Opens the library and refuses one built for another ABI major version."""
+    path = _locate()
+    loaded = ffi.dlopen(path)
+    try:
+        major = loaded.pqca_abi_major()
+    except AttributeError:
+        major = 1  # 0.1.0-beta.4 and older report no ABI version
+    if major != ABI_MAJOR:
+        raise OSError(
+            f"the PQC Agility library at {path} has C ABI {major}; this package needs C ABI "
+            f"{ABI_MAJOR}: install the library released with this package"
+        )
+    return loaded
+
+
+lib = _load()

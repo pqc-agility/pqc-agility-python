@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import base64
 import json
-import threading
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
@@ -106,10 +105,9 @@ class _Handle:
             ) from None
 
     def __init__(self, config: dict):
-        self._handle = None
-        self._lock = threading.Lock()  # guards close only; calls run concurrently
+        self._handle = None  # the library's number for the handle; it checks every use
         open_fn = self._fn("open")
-        out = ffi.new(f"{self._ctype} **")
+        out = ffi.new(f"{self._ctype} *")
         err = ffi.new("char **")
         code = open_fn(_cstr(json.dumps(config)), out, err)
         if code != lib.PQCA_OK:
@@ -155,11 +153,23 @@ class _Handle:
         return json.loads(text) if text else {}
 
     def close(self) -> None:
-        """Releases the handle; no call may be running on it."""
-        with self._lock:
-            if self._handle is not None:
-                self._fn("close")(self._handle)
-                self._handle = None
+        """Releases the handle. Calls still running on other threads finish first; later calls
+        fail with reason ``closed``. In a child process after ``fork()`` nothing shared with the
+        parent is released. Closing twice does nothing."""
+        handle, self._handle = self._handle, None
+        if handle is not None:
+            self._fn("close")(handle)
+
+    # A handle is one open resource: copies would close it under each other, and its number means
+    # nothing in another process.
+    def __copy__(self):
+        raise TypeError(f"a {type(self).__name__} handle cannot be copied: open another")
+
+    def __deepcopy__(self, memo):
+        raise TypeError(f"a {type(self).__name__} handle cannot be copied: open another")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError(f"a {type(self).__name__} handle cannot be pickled: open one in each process")
 
     def __enter__(self):
         return self

@@ -40,7 +40,12 @@ def uuid7() -> str:
 
 
 def declarations(text: str) -> set:
-    return set(re.findall(r"\b(pqca_[a-z_]+)\s*\(", text))
+    """Each C declaration and typedef naming pqca_, comments and preprocessor lines removed and
+    whitespace collapsed, so a changed parameter type differs too."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    text = re.sub(r"(extern \"C\" \{|\})", " ", text)
+    return {" ".join(d.split()) for d in text.split(";") if "pqca_" in d}
 
 
 class WithoutDatabase(unittest.TestCase):
@@ -62,9 +67,9 @@ class WithoutDatabase(unittest.TestCase):
             self.assertEqual(used - listed, set(), cls.__name__)
 
     def test_every_handle_in_the_header_has_a_class(self):
-        # A handle the core adds (typedef struct pqca_x pqca_x) must get a class here too.
+        # A handle the core adds (typedef uint64_t pqca_x) must get a class here too.
         header = HEADER.read_text(encoding="utf-8")
-        handles = set(re.findall(r"typedef struct (pqca_[a-z_]+) \1;", header))
+        handles = set(re.findall(r"typedef uint64_t (pqca_[a-z_]+);", header))
         classes = {c._ctype for c in pqc_agility._Handle.__subclasses__() if c.__module__ == "pqc_agility"}
         self.assertTrue(handles)
         self.assertEqual(handles, classes)

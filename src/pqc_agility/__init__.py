@@ -69,6 +69,13 @@ def _cstr(s: str):
     return ffi.new("char[]", s.encode("utf-8"))
 
 
+def _shown(name: str) -> str:
+    """An operation name for an error message: echoed only when it looks like one (lowercase
+    letters and ``_``, at most 40 characters), so a secret passed by mistake is never echoed."""
+    ok = 0 < len(name) <= 40 and all(c == "_" or "a" <= c <= "z" for c in name)
+    return name if ok else "(name not shown)"
+
+
 def _read_exactly(stream, length: int) -> bytes:
     """Reads exactly ``length`` bytes of a sealed object, or raises invalid_request."""
     data = stream.read(length)
@@ -134,7 +141,7 @@ class _Handle:
             if known is not None and operation not in known:
                 raise PqcaError(
                     "unsupported",
-                    f"the native library {version()} has no {self._ctype} operation {operation}",
+                    f"the native library {version()} has no {self._ctype} operation {_shown(operation)}",
                 )
         return self._raw(handle, operation, request)
 

@@ -87,6 +87,17 @@ class WithoutDatabase(unittest.TestCase):
             Missing({})
         self.assertEqual(e.exception.reason, "unsupported")
 
+    def test_unknown_operation_names_are_echoed_only_when_name_like(self):
+        with Core({"config_version": 1, "profile": "development"}) as core:
+            with self.assertRaises(PqcaError) as e:
+                core.call("not_an_operation", {})
+            self.assertIn("not_an_operation", str(e.exception))
+            for op in ("00112233445566778899aabbccddeeff", "PQCA-CANARY-1", "a" * 41):
+                with self.assertRaises(PqcaError) as e:
+                    core.call(op, {})
+                self.assertEqual(e.exception.reason, "unsupported")
+                self.assertNotIn(op, str(e.exception))
+
     def test_configuration_errors(self):
         with self.assertRaises(PqcaError) as e:
             Engine({"service_name": "x"})

@@ -209,7 +209,7 @@ class WithPostgreSQL(unittest.TestCase):
             self.assertNotIn("Alice", e.exception.message)
             with self.assertRaises(PqcaError) as e:
                 engine.call("no_such_operation", {})
-            self.assertEqual(e.exception.reason, "invalid_request")
+            self.assertEqual(e.exception.reason, "unsupported")
 
             # The handle is shared by threads.
             results, errors = [], []

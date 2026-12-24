@@ -723,6 +723,37 @@ class Provisioning(_Handle):
         """
         return int(self.call("verify_audit_chain", {})["events"])
 
+    def verify_audit_chain_with(self, checkpoints: Sequence[dict], include_stored: bool = False) -> int:
+        """Verifies the audit hash chain and checks it against signed checkpoints, under the
+        ``audit_checkpoints.trusted_keys`` of the configuration; returns the number of events.
+        A rebuilt chain, or removed events, raise.
+
+        Pass the copies kept outside the database; ``include_stored`` also checks the rows in
+        ``audit_checkpoints``.
+
+        Example::
+
+            events = provisioning.verify_audit_chain_with(load_external_copies())
+        """
+        return int(self.call("verify_audit_chain", {"checkpoints": list(checkpoints),
+                                                   "include_stored": include_stored})["events"])
+
+    def write_checkpoint(self) -> dict:
+        """Writes a signed checkpoint of the audit chain with ``audit_checkpoints.signer``
+        (policy administration credential). Keep the returned record outside the database too:
+        a write-once bucket, a ticket, or a log service."""
+        return self.call("write_checkpoint", {})
+
+    def checkpoints(self) -> list:
+        """The checkpoints stored in ``audit_checkpoints``, oldest first."""
+        return list(self.call("checkpoints", {})["checkpoints"])
+
+    def generate_checkpoint_key(self) -> dict:
+        """Generates an ML-DSA-65 checkpoint key file: ``key_file`` (the private key: keep it in a
+        secrets store), ``signer_key_id``, and ``public_key_b64`` for
+        ``audit_checkpoints.trusted_keys``. Prefer a KMS key in production."""
+        return self.call("generate_checkpoint_key", {})
+
 
 class Erasure(_Handle):
     """Retention-aware erasure (the erasure operator's database user). A label of a data

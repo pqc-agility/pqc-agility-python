@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import unittest
@@ -200,11 +201,33 @@ class WithPostgreSQL(unittest.TestCase):
                 normalization_rule="nfc_trim_lower",
             )
             self.assertGreaterEqual(prov.verify_audit_chain(), 2)
+            # The provisioning role may not write checkpoints.
+            key = prov.generate_checkpoint_key()
+            self.assertTrue(key["signer_key_id"].startswith("sha256:"))
             bom = prov.export_cbom()
             self.assertEqual((bom["bomFormat"], bom["specVersion"]), ("CycloneDX", "1.6"))
             self.assertIn("py-contact v1 (encryption)", [c["name"] for c in bom["components"]])
             self.assertNotIn(org, str(bom))
             self.assertIn(org, str(prov.export_cbom(include_tenants=True)))
+
+        # Signed checkpoints, by the policy administration role.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "checkpoint-key.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(key["key_file"])
+            signed = {"signer": {"kind": "key_file", "path": path},
+                      "trusted_keys": {key["signer_key_id"]: key["public_key_b64"]}}
+            with Provisioning(config("PQCA_PY_POL", audit_checkpoints=signed)) as admin:
+                cp = admin.write_checkpoint()
+                self.assertEqual(cp["signer_key_id"], key["signer_key_id"])
+                self.assertIn(cp, admin.checkpoints())
+                self.assertGreaterEqual(admin.verify_audit_chain_with([cp]), 2)
+                forged = dict(cp, event_count=str(int(cp["event_count"]) + 1))
+                with self.assertRaises(PqcaError):
+                    admin.verify_audit_chain_with([forged])
+            with Provisioning(config("PQCA_PY_PROV", audit_checkpoints=signed)) as prov:
+                with self.assertRaises(PqcaError):
+                    prov.write_checkpoint()
 
         # Runtime: protect, search, open; tampering and record substitution fail closed.
         with Engine(config("PQCA_PY_RT", required=["AES-256-CTR", "ML-DSA-65", "HMAC-SHA512"], service_name=service)) as engine:

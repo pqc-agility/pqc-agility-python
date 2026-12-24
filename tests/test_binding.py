@@ -238,6 +238,11 @@ class WithPostgreSQL(unittest.TestCase):
             q = engine.blind_index_query("customers", "email", "  ALICE@example.COM ", org_id=org)
             self.assertIn(stored["blind_index"], q)
             self.assertEqual(engine.open_field("customers", "email", [row], stored), b"Alice@Example.com")
+            # The format count is for per-person (Mode C) columns only.
+            with self.assertRaises(PqcaError) as e:
+                engine.count_subject_values({"kind": "sidecar", "table": "crypto_envelopes"},
+                                            "customers", "email", org_id=org)
+            self.assertEqual(e.exception.reason, "policy_not_supported")
 
             other = uuid7()
             with self.assertRaises(PqcaError):

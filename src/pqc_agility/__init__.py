@@ -488,6 +488,49 @@ class Engine(_Handle):
              "report": report},
         )
 
+    def count_subject_values(
+        self,
+        layout: dict,
+        table: str,
+        column: str,
+        org_id: Optional[str] = None,
+        limit: int = 1000,
+    ) -> dict:
+        """Counts a per-person (Mode C) column's values by stored format, ``limit`` rows per call:
+        ``committed`` (tied to their data subject's key), ``uncommitted`` (written by
+        ``0.1.0-beta.4`` and earlier; they open only while ``subject_values.accept_v1`` is true),
+        and ``unverifiable`` (record keys and reasons, for example an altered value or an erased
+        data subject). Only signatures are checked: no subject key is unwrapped and nothing is
+        decrypted. ``layout`` is as for :meth:`rotate_batch`.
+
+        Before setting ``accept_v1`` to false, count each Mode C column, run a rotation job where
+        ``uncommitted`` is not 0, and count again. Needs a native library released after
+        ``0.1.0-beta.5``; with an older one it fails with reason ``unsupported``.
+
+        Example::
+
+            sidecar = {"kind": "sidecar", "table": "crypto_envelopes"}
+            count = engine.count_subject_values(sidecar, "patients", "date_of_birth", org_id=org_id)
+            if count["uncommitted"]:
+                print(count["uncommitted"], "values in the old format: run a rotation job first")
+
+        Guide: https://pqcagility.dev/docs/guides/erasure/
+        """
+        total: dict = {"committed": 0, "uncommitted": 0, "unverifiable": []}
+        after = None
+        while True:
+            page = self.call(
+                "count_subject_values",
+                {"layout": layout, "table": table, "column": column, "org_id": org_id,
+                 "after": after, "limit": limit},
+            )
+            total["committed"] += page["committed"]
+            total["uncommitted"] += page["uncommitted"]
+            total["unverifiable"].extend(page["unverifiable"])
+            if page["done"]:
+                return total
+            after = page["next_after"]
+
 
 class Provisioning(_Handle):
     """The provisioning service (provisioning or policy administration credential)."""

@@ -543,6 +543,13 @@ class SansIoWireAndModeC(unittest.TestCase):
             with self.assertRaises(PqcaError) as e:
                 core.decrypt_subject_field(vid, subject_key)
             self.assertEqual(e.exception.reason, "not_verified")
+            # Another subject key (for example a swapped wrapped-key row): refused by the key
+            # commitment before anything is decrypted.
+            other_key, _ = core.generate_key("AES-256-CTR")
+            vid = core.verify_subject_field(purpose, "records", "diagnosis", row, ds, sk_id, v)
+            with self.assertRaises(PqcaError) as e:
+                core.decrypt_subject_field(vid, other_key)
+            self.assertEqual(e.exception.reason, "subject_key_mismatch")
 
 
 class SansIoFiles(unittest.TestCase):

@@ -20,7 +20,7 @@ import uuid
 
 # This checkout's package (run with python -I, which ignores PYTHONPATH).
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from pqc_agility import Actor, Engine, Provisioning  # noqa: E402
+from pqc_agility import Actor, Engine, PqcaError, Provisioning  # noqa: E402
 
 PLAIN = b"jane.doe@example.com"
 WARM_UP = 0.5
@@ -153,6 +153,42 @@ def soak_worker(cfg, org, worker, minutes, rate):
     engine.close()
 
 
+def failures(cfg, org, seconds, rate):
+    """FAILURES=seconds: rounds (protect, open, checked) in one process at RATE a second while
+    pqc-agility-rust/benchmarks/failures.sh breaks the database; once a second: correct and failed
+    rounds, the failure reasons (PqcaError.reason), the slowest round in ms, memory in KiB.
+    PQCA_BENCH_PHASE names a file holding the current fault, copied into each line."""
+    engine = Engine(cfg)
+    begin, n = time.monotonic(), 0
+    for second in range(1, seconds + 1):
+        ok, reasons, slowest = 0, {}, 0.0
+        while time.monotonic() - begin < second:
+            t = time.monotonic()
+            column = SETS[n % 2][0]
+            pk = [f"failures-{n}"]
+            n += 1
+            try:
+                stored = engine.protect_field("customers", column, pk, PLAIN, org_id=org)
+                if engine.open_field("customers", column, pk, stored) != PLAIN:
+                    raise AssertionError("wrong value")
+                ok += 1
+            except PqcaError as e:
+                reasons[e.reason] = reasons.get(e.reason, 0) + 1
+            took = time.monotonic() - t
+            slowest = max(slowest, took * 1e3)
+            time.sleep(max(0.0, 1 / rate - took))
+        listed = ";".join(f"{r}:{c}" for r, c in reasons.items())
+        phase = ""
+        if os.environ.get("PQCA_BENCH_PHASE"):
+            try:
+                with open(os.environ["PQCA_BENCH_PHASE"]) as f:
+                    phase = f.read().strip()
+            except OSError:
+                pass
+        print(f"{second},{phase},{ok},{sum(reasons.values())},{listed},{slowest:.0f},{rss_kib()}", flush=True)
+    engine.close()
+
+
 def main():
     database, lasting, repetition, workers = sys.argv[1], float(sys.argv[2]), sys.argv[3], int(sys.argv[4])
     mode = os.environ.get("MODE", "processes")
@@ -170,6 +206,9 @@ def main():
                                      key_label=column, blind_index_mode="standalone",
                                      normalization_rule="nfc_trim_lower")
     cfg = config(kind, "PQCA_DB", service_name=service)
+    if os.environ.get("FAILURES"):
+        failures(cfg, org, int(os.environ["FAILURES"]), float(os.environ.get("RATE", "50")))
+        return
     if os.environ.get("SOAK"):
         ok = soak(cfg, org, workers, int(os.environ["SOAK"]), float(os.environ.get("RATE", "60")))
         sys.exit(0 if ok else 1)

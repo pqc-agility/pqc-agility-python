@@ -44,3 +44,9 @@ Compared with the Rust library on the same computer and databases (its `results-
 The handle tests (use after close, closing while other threads call, forked children), the tests with PostgreSQL, and two seconds of the benchmark with 4 threads, under Valgrind memcheck, with `PYTHONMALLOC=malloc`. `valgrind_check.py` (Rust repository) fails on any invalid read or write, use of freed or uninitialised memory, or bad free in the library, and on memory it definitely loses in the main process.
 
 24 December 2026: **no invalid access and no leak in the main processes.** The only reports in the library come from the fork tests' children, which end with `os._exit()` and so free nothing: aws-lc's random generator state of each thread (192 bytes), and what another thread of the parent was using at the moment of the fork. The parent processes lost 0 bytes.
+
+## When something fails: `failures.csv`
+
+`FAILURES=seconds` runs rounds (protect, open, checked) in one process at `RATE` a second (50) and prints once a second the correct and failed rounds and the failure reasons. Run it from the Rust repository, which breaks the database while it runs: `BINDING=python BINDING_DIR=../pqc-agility-python RUNTIME=nerdctl benchmarks/failures.sh` (PostgreSQL 19.0 behind Toxiproxy; the library's timeout 2 s).
+
+24 December 2026: with the database frozen for 10 s, unreachable for 10 s, and holding connections without an answer for 10 s, every failure reached the application as `PqcaError` (its `reason`) with the reason `store_unavailable`, within 3.2 s; the rounds were correct again within 1 s after each fault; memory stayed at 25 to 26 MB. No wrong value. The same faults with the Rust library, and many more: the Rust repository's [benchmarks](https://github.com/pqc-agility/pqc-agility-rust/tree/main/benchmarks).

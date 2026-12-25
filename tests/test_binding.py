@@ -633,6 +633,41 @@ class SansIoFiles(unittest.TestCase):
 
 
 @unittest.skipUnless(HOST and PORT, "PQCA_TEST_PG_HOST / PQCA_TEST_PG_PORT not set")
+class TransitionActions(unittest.TestCase):
+    def test_list_and_move_actions(self):
+        role_env("PQCA_PY_APOL", "pqca_pol", "pol-test-only")
+        role_env("PQCA_PY_APROV", "pqca_prov", "prov-test-only")
+        org = uuid7()
+        with Provisioning(config("PQCA_PY_APROV")) as prov:
+            prov.add_key_version("py-pre-hybrid", actor(), org_id=org)
+        with Provisioning(config("PQCA_PY_APOL")) as admin:
+            # The tenant then follows a profile that asks for hybrids: version 1 draws findings.
+            admin.assign_profile("EU_BSI_HYBRID", "2026-01-01", actor(), org_id=org)
+            report = admin.evaluate_policy("2026-12-25", actor())
+            self.assertEqual(report["closed"], 0)
+            mine = admin.list_actions(org_id=org, key_label="py-pre-hybrid")
+            self.assertTrue(mine, report)
+            self.assertTrue(all(a["state"] == "proposed" and a["key_version"] == 1 for a in mine))
+            self.assertEqual(admin.list_actions(org_id=org, key_label="py-pre-hybrid", limit=1), mine[:1])
+            admin.set_action_state(mine[0]["action_id"], "approved", "rotate to a hybrid", actor())
+            approved = admin.list_actions(org_id=org, key_label="py-pre-hybrid", states=["approved"])
+            self.assertEqual([a["action_id"] for a in approved], [mine[0]["action_id"]])
+            self.assertEqual(approved[0]["state_reason"], "rotate to a hybrid")
+            with self.assertRaises(PqcaError) as e:
+                admin.set_action_state(mine[0]["action_id"], "proposed", "undo", actor())
+            self.assertEqual(e.exception.reason, "transition_not_allowed")
+            with self.assertRaises(PqcaError) as e:
+                admin.list_actions(limit=0)
+            self.assertEqual(e.exception.reason, "invalid_request")
+        with Provisioning(config("PQCA_PY_APROV")) as prov:
+            # Reading needs no more than the provisioning credential; changing is refused.
+            self.assertEqual(len(prov.list_actions(org_id=org, key_label="py-pre-hybrid", states=["proposed", "approved"])), len(mine))
+            with self.assertRaises(PqcaError) as e:
+                prov.set_action_state(mine[0]["action_id"], "done", "rotated", actor())
+            self.assertEqual(e.exception.reason, "store_refused")
+
+
+@unittest.skipUnless(HOST and PORT, "PQCA_TEST_PG_HOST / PQCA_TEST_PG_PORT not set")
 class EngineModeCAndWire(unittest.TestCase):
     """Mode C subject fields and wire envelopes through the engine form (Rust adapters do the I/O)."""
 

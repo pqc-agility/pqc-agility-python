@@ -680,8 +680,43 @@ class Provisioning(_Handle):
         return r["assignment_id"]
 
     def evaluate_policy(self, as_of: str, actor: Actor) -> dict:
-        """Evaluates active key versions against their profiles; records transition actions."""
+        """Evaluates active key versions against their profiles; records transition actions.
+
+        Open actions about a key version that a rotation has since cut over become ``done``
+        (``closed`` in the report). Needs the policy administration credential.
+        """
         return self.call("evaluate_policy", {"as_of": as_of, "actor": actor.to_json()})
+
+    def list_actions(
+        self,
+        *,
+        states: Optional[Sequence[str]] = None,
+        org_id: Optional[str] = None,
+        key_label: Optional[str] = None,
+        after: Optional[str] = None,
+        limit: int = 100,
+    ) -> list:
+        """Transition actions, oldest first: by default the open ones (proposed, approved,
+        in progress). Page with ``after``, the last ``action_id`` seen; at most 500 a call.
+
+        Example::
+
+            due = [(a["internal_due_date"], a["action_id"]) for a in provisioning.list_actions(key_label="customer-pii")]
+        """
+        request: dict = {"org_id": org_id, "key_label": key_label, "after": after, "limit": limit}
+        if states is not None:
+            request["states"] = list(states)
+        return self.call("list_actions", request)["actions"]
+
+    def set_action_state(self, action_id: str, state: str, reason: str, actor: Actor) -> None:
+        """Moves a transition action on: proposed to approved or dismissed; approved to
+        in_progress, done or dismissed; in_progress to done or dismissed. Needs the policy
+        administration credential; the database refuses the provisioning one
+        (``store_refused``)."""
+        self.call(
+            "set_action_state",
+            {"action_id": action_id, "state": state, "reason": reason, "actor": actor.to_json()},
+        )
 
     def export_cbom(self, *, include_tenants: bool = False, include_nodes: bool = False) -> dict:
         """The live CBOM (CycloneDX 1.6) of the current keys, algorithms, and crypto modules.

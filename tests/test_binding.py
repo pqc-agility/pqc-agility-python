@@ -638,11 +638,14 @@ class TransitionActions(unittest.TestCase):
         role_env("PQCA_PY_APOL", "pqca_pol", "pol-test-only")
         role_env("PQCA_PY_APROV", "pqca_prov", "prov-test-only")
         org = uuid7()
+        with Provisioning(config("PQCA_PY_APOL")) as admin:
+            # A new key version is checked against the tenant's profile, so the tenant needs one.
+            admin.assign_profile("NIST_FIPS", "2026-01-01", actor(), org_id=org)
         with Provisioning(config("PQCA_PY_APROV")) as prov:
             prov.add_key_version("py-pre-hybrid", actor(), org_id=org)
         with Provisioning(config("PQCA_PY_APOL")) as admin:
             # The tenant then follows a profile that asks for hybrids: version 1 draws findings.
-            admin.assign_profile("EU_BSI_HYBRID", "2026-01-01", actor(), org_id=org)
+            admin.assign_profile("EU_BSI_HYBRID", "2026-12-01", actor(), org_id=org)
             report = admin.evaluate_policy("2026-12-25", actor())
             self.assertEqual(report["closed"], 0)
             mine = admin.list_actions(org_id=org, key_label="py-pre-hybrid")

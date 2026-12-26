@@ -8,6 +8,7 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,32 +17,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  platforms:
+    # macOS wheels only for a release tag or a run started by hand: GitHub's free macOS runners
+    # are scarce. (In a call from the release workflow, the event is the tag push.)
+    name: Platforms for this run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - id: list
+        env:
+          MAC: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
+        run: |
+          all='[
+            {"os":"ubuntu-24.04","plat":"manylinux_2_28_x86_64","image":"quay.io/pypa/manylinux_2_28_x86_64@sha256:d325f4e0a9735c2dd2f37e20ebd5e3c062ad21de0f33cdb8b932d094662f0c05","lib":"libpqc_agility.so"},
+            {"os":"ubuntu-24.04-arm","plat":"manylinux_2_28_aarch64","image":"quay.io/pypa/manylinux_2_28_aarch64@sha256:30c76996869faa6f490fd7f77ba3f67a87618addce04f32e7c5ce0e012777b46","lib":"libpqc_agility.so"},
+            {"os":"macos-15","plat":"macosx_11_0_arm64","deployment_target":"11.0","lib":"libpqc_agility.dylib"},
+            {"os":"macos-15-intel","plat":"macosx_10_15_x86_64","deployment_target":"10.15","lib":"libpqc_agility.dylib"},
+            {"os":"windows-2025","plat":"win_amd64","lib":"pqc_agility.dll"}
+          ]'
+          echo "list=$(jq -c --argjson mac "$MAC" '[.[] | select($mac or (.os | startswith("macos") | not))]' <<<"$all")" >> "$GITHUB_OUTPUT"
+
   wheel:
     name: Wheel ${{ matrix.plat }}
+    needs: platforms
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            plat: manylinux_2_28_x86_64
-            image: quay.io/pypa/manylinux_2_28_x86_64@sha256:d325f4e0a9735c2dd2f37e20ebd5e3c062ad21de0f33cdb8b932d094662f0c05
-            lib: libpqc_agility.so
-          - os: ubuntu-24.04-arm
-            plat: manylinux_2_28_aarch64
-            image: quay.io/pypa/manylinux_2_28_aarch64@sha256:30c76996869faa6f490fd7f77ba3f67a87618addce04f32e7c5ce0e012777b46
-            lib: libpqc_agility.so
-          - os: macos-15
-            plat: macosx_11_0_arm64
-            deployment_target: "11.0"
-            lib: libpqc_agility.dylib
-          - os: macos-15-intel
-            plat: macosx_10_15_x86_64
-            deployment_target: "10.15"
-            lib: libpqc_agility.dylib
-          - os: windows-2025
-            plat: win_amd64
-            lib: pqc_agility.dll
+        include: ${{ fromJSON(needs.platforms.outputs.list) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

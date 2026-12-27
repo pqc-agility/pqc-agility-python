@@ -66,7 +66,19 @@ def _raise(code: int, error_p) -> None:
 
 
 def _cstr(s: str):
+    # The library reads a C string only up to its first NUL: refuse rather than cut the text short.
+    if "\0" in s:
+        raise PqcaError("invalid_request", "text contains a NUL character")
     return ffi.new("char[]", s.encode("utf-8"))
+
+
+def _to_json(value) -> str:
+    """A request as JSON. JSON has no NaN or Infinity (Python would write them anyway, and the core
+    would refuse the whole request as not JSON), so they are refused here with a clear reason."""
+    try:
+        return json.dumps(value, allow_nan=False)
+    except ValueError:
+        raise PqcaError("invalid_request", "a number in the request is NaN or infinite") from None
 
 
 def _shown(name: str) -> str:
@@ -124,7 +136,7 @@ class _Handle:
         open_fn = self._fn("open")
         out = ffi.new(f"{self._ctype} *")
         err = ffi.new("char **")
-        code = open_fn(_cstr(json.dumps(config)), out, err)
+        code = open_fn(_cstr(_to_json(config)), out, err)
         if code != lib.PQCA_OK:
             _raise(code, err[0])
         self._handle = out[0]
@@ -160,7 +172,7 @@ class _Handle:
     def _raw(self, handle, operation: str, request: dict) -> dict:
         resp = ffi.new("char **")
         err = ffi.new("char **")
-        code = self._fn("call")(handle, _cstr(operation), _cstr(json.dumps(request)), resp, err)
+        code = self._fn("call")(handle, _cstr(operation), _cstr(_to_json(request)), resp, err)
         if code != lib.PQCA_OK:
             _take(resp[0])
             _raise(code, err[0])

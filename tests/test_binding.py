@@ -88,6 +88,27 @@ class WithoutDatabase(unittest.TestCase):
             Missing({})
         self.assertEqual(e.exception.reason, "unsupported")
 
+    def test_text_the_library_would_read_differently_is_refused_before_the_call(self):
+        from pqc_agility import _cstr
+
+        with Core({"config_version": 1, "profile": "development"}) as core:
+            # A NUL would end the C string early: the operation list refuses the name, _cstr the text.
+            with self.assertRaises(PqcaError) as e:
+                core.call("random_bytes\0x", {"length": 4})
+            self.assertEqual(e.exception.reason, "unsupported")
+            with self.assertRaises(PqcaError) as e:
+                _cstr("random_bytes\0x")
+            self.assertEqual(e.exception.reason, "invalid_request")
+            # JSON has no NaN or Infinity.
+            for n in (float("inf"), float("-inf"), float("nan")):
+                with self.assertRaises(PqcaError) as e:
+                    core.call("random_bytes", {"length": n})
+                self.assertEqual(e.exception.reason, "invalid_request")
+                self.assertIn("NaN or infinite", str(e.exception))
+            self.assertEqual(len(core.random_bytes(4)), 4)
+            # Text inside a request is escaped, so a NUL there reaches the library intact.
+            self.assertEqual(len(core.digest("SHA-256", b"a\0b")), 32)
+
     def test_unknown_operation_names_are_echoed_only_when_name_like(self):
         with Core({"config_version": 1, "profile": "development"}) as core:
             with self.assertRaises(PqcaError) as e:

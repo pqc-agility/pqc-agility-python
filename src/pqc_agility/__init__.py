@@ -72,13 +72,51 @@ def _cstr(s: str):
     return ffi.new("char[]", s.encode("utf-8"))
 
 
+_MAX_DEPTH = 127  # the deepest nesting of objects and arrays the core reads
+_NO_JSON_FORM = "a value in the request has no JSON form"
+_DOUBLE_MAX = 1.7976931348623157e308
+
+
+def _check(v, depth: int) -> None:
+    """The adapter's refusals 3 and 4 (interface contracts, Section 4.6): values with no JSON form
+    the core accepts, and nesting past 127 levels. json.dumps would write NaN and Infinity, numbers
+    of any size, and keys that are not text (as text), which the core reads otherwise."""
+    if v is None or isinstance(v, bool):
+        return
+    if isinstance(v, str):
+        try:
+            v.encode("utf-8")
+        except UnicodeEncodeError:  # a lone surrogate
+            raise PqcaError("invalid_request", _NO_JSON_FORM) from None
+        return
+    if isinstance(v, int):
+        if abs(v) > _DOUBLE_MAX:
+            raise PqcaError("invalid_request", _NO_JSON_FORM)
+        return
+    if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")):
+            raise PqcaError("invalid_request", _NO_JSON_FORM)
+        return
+    if isinstance(v, (dict, list, tuple)):
+        if depth + 1 > _MAX_DEPTH:
+            raise PqcaError("invalid_request", "the request is nested more than 127 levels")
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if not isinstance(k, str):
+                    raise PqcaError("invalid_request", _NO_JSON_FORM)
+                _check(k, depth)
+                _check(x, depth + 1)
+        else:
+            for x in v:
+                _check(x, depth + 1)
+        return
+    raise PqcaError("invalid_request", _NO_JSON_FORM)
+
+
 def _to_json(value) -> str:
-    """A request as JSON. JSON has no NaN or Infinity (Python would write them anyway, and the core
-    would refuse the whole request as not JSON), so they are refused here with a clear reason."""
-    try:
-        return json.dumps(value, allow_nan=False)
-    except ValueError:
-        raise PqcaError("invalid_request", "a number in the request is NaN or infinite") from None
+    """A request (or configuration) as JSON, after the adapter's checks."""
+    _check(value, 0)
+    return json.dumps(value)
 
 
 def _shown(name: str) -> str:

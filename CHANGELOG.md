@@ -8,6 +8,8 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+## [0.1.0b8] - 2026-12-27
+
 First release on PyPI, as `0.1.0b8`, at the same version as the other language packages.
 
 ### Changed (since building from source at 0.1.0b1)

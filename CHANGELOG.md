@@ -27,3 +27,6 @@ First release on PyPI, as `0.1.0b8`, at the same version as the other language p
 
 ### Added
 - Tests run the shared suite `binding-requests-v1` from the specification.
+- Tested in web applications: FastAPI under Uvicorn and Django under Gunicorn, with several worker
+  processes; a handle opened before Gunicorn's fork (`--preload`) is refused in the worker with
+  `forked`. Open the handles once per process, after the fork.

@@ -65,6 +65,12 @@ The `rust` submodule pins the Rust core (which pins the specification); updates 
 explicitly. Tests that need PostgreSQL, OpenBao, or the Secrets Manager emulator are skipped
 unless their environment variables are set; CI runs all of them (see `.github/workflows/ci.yml`).
 
+**In web applications.** `integration/` runs FastAPI under Uvicorn and Django under Gunicorn, each
+with several worker processes, signing with `Core` and protecting a field with `Engine` on every
+request (`integration/run.sh`, in CI). Open the handles once per process, after the server has
+forked its workers: a handle opened before `fork()` (Gunicorn `--preload`) is refused in the
+worker with reason `forked`, so a worker never shares its parent's database connections.
+
 **Conformance.** This package is the Python adapter for the C ABI ([interface contracts, Section 4.6](https://github.com/pqc-agility/spec/blob/main/interfaces/contracts.md#46-inbound-port-the-c-abi)), in three layers: loader, boundary and facades. Its tests run the spec's [`binding-requests-v1`](https://github.com/pqc-agility/spec/blob/main/conformance/bindings/binding-requests-v1.json) from the `rust` submodule, so it refuses the same requests, with the same reasons and messages, as every other language package.
 
 ## Security

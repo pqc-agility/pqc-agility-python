@@ -26,7 +26,7 @@ if [ -z "${CI:-}" ]; then
     'mkdir -p /certs; cp /tls/server.* /certs/; chmod 600 /certs/server.key; chown -R postgres /certs;
      exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key' >/dev/null
   for _ in $(seq 1 60); do "$rt" exec $db psql -qAt -h127.0.0.1 -Upostgres -dpqca -c "SELECT 1" >/dev/null 2>&1 && break; sleep 1; done
-  for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.4/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
+  for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.6/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
     "$rt" exec -i $db psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -Upostgres -dpqca < "$f" >/dev/null 2>&1
   done
   ca=$tls/ca.crt; command -v cygpath >/dev/null && ca=$(cygpath -m "$ca") # a Windows path on Git Bash

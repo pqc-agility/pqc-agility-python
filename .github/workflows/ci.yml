@@ -31,7 +31,7 @@ jobs:
             -v /tmp/pg-tls:/tls:ro postgres:19.0 -c ssl=on -c ssl_cert_file=/tls/server.crt \
             -c ssl_key_file=/tls/server.key -c ssl_groups=X25519MLKEM768:X25519:prime256v1
           for _ in $(seq 1 90); do docker exec pqca-postgres env PGPASSWORD="$PW" psql -h127.0.0.1 -U postgres -d pqca -c "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
-          for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.4/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
+          for f in rust/spec/schema/postgresql/0*.sql rust/spec/policy-packs/core/2026.12.6/pack.postgresql.sql rust/ci/postgres-test-users.sql; do
             docker exec -i pqca-postgres env PGPASSWORD="$PW" psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -U postgres -d pqca < "$f"
           done
       - name: OpenBao with TLS, KV, and the database secrets engine

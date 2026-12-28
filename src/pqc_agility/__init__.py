@@ -441,6 +441,8 @@ class Engine(_Handle):
             # Read from the key metadata only: no private key is loaded.
             keys = engine.public_keys("payments-in", 1, org_id=org_id)
             # Give `keys` to the partner, who registers them with Provisioning.import_counterparty_keys.
+            # Each key carries its `fingerprint` (SHA-256, 64 lowercase hex characters): read it
+            # to the partner over a second channel, such as a call, so they can check the key.
 
         Guide: https://pqcagility.dev/docs/guides/messages/
         """
@@ -668,7 +670,9 @@ class Provisioning(_Handle):
     ) -> None:
         """Registers a partner's public keys: ``encryption`` (``cipher``, ``kem_algorithm``,
         ``public_key_b64``) and/or ``signature`` (``algorithm``, ``public_key_b64``), as
-        :meth:`Engine.public_keys` returns them.
+        :meth:`Engine.public_keys` returns them. When a key has a ``fingerprint``, the key is
+        checked against it and refused with ``fingerprint_mismatch`` if it differs: set it to the
+        fingerprint the partner confirmed over a second channel.
 
         Example::
 

@@ -8,6 +8,14 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+### Changed (from the Rust core)
+- **Public key fingerprints:** `public_keys` gives each key's `fingerprint` (SHA-256, 64 lowercase hex
+  characters); `import_counterparty_keys` checks a key against a `fingerprint` given with it and refuses a mismatch
+  with `fingerprint_mismatch`.
+- **Clearer store errors:** a database failure inside a cryptographic operation names the
+  application table and the SQLSTATE, for example `table wire_replay_guard in the application
+  schema: undefined table (SQLSTATE 42P01)`. Cryptographic failures still give only their reason.
+
 ## [0.1.0b8] - 2026-12-27
 
 First release on PyPI, as `0.1.0b8`, at the same version as the other language packages.

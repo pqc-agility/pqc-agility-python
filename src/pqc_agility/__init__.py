@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import json
+import platform
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
@@ -171,6 +172,9 @@ class _Handle:
 
     def __init__(self, config: dict):
         self._handle = None  # the library's number for the handle; it checks every use
+        if self._ctype == "pqca_engine" and isinstance(config, dict) and "language_runtime" not in config:
+            # The engine records the runtime in the provider inventory (the CBOM's modules).
+            config = {**config, "language_runtime": f"{platform.python_implementation()} {platform.python_version()}"}
         open_fn = self._fn("open")
         out = ffi.new(f"{self._ctype} *")
         err = ffi.new("char **")

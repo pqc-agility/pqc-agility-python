@@ -8,6 +8,23 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+### Changed
+- **Uses the Rust core 0.1.0-beta.10.** Before updating, run the schema upgrade
+  `2026-12-inventory-connections.sql` from `spec/schema/<dialect>/upgrades/`: the engine now
+  records its provider inventory when it opens, and does not open if that record cannot be written.
+  In the production profile, set `<database prefix>_NODE_ID` where neither `HOSTNAME` nor
+  `COMPUTERNAME` is set and the host is not Linux. A connection that accepts TLS 1.2
+  (`<prefix>_TLS_MIN_VERSION=1.2`) writes one JSON line to standard error at startup.
+- **The provisioning and erasure parts may leave out `secrets`** when they only administer policy;
+  adding, importing or destroying key material without it fails with `invalid_config`.
+
+### Added
+- The engine names this package's runtime (`CPython 3.14.11`, for example) in the provider inventory, through
+  the configuration key `language_runtime`; a value the application sets is kept. CI checks that
+  the runtime was recorded.
+- The live CBOM lists the TLS of each node's connections, and OIDs, classical security levels, key
+  identifiers, sizes and activation dates (CERT-In's minimum elements).
+
 ## [0.1.0b9] - 2026-12-28
 
 ### Changed (from the Rust core)

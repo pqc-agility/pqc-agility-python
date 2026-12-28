@@ -9,10 +9,12 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 ## [Unreleased]
 
 ### Changed
-- **Uses the Rust core 0.1.0-beta.10.** Before updating, run the schema upgrade
-  `2026-12-inventory-connections.sql` from `spec/schema/<dialect>/upgrades/`: the engine now
-  records its provider inventory when it opens, and does not open if that record cannot be written.
-  In the production profile, set `<database prefix>_NODE_ID` where neither `HOSTNAME` nor
+- **Uses the Rust core 0.1.0-beta.11** (0.1.0-beta.10 was tagged but never published). Before
+  updating, run the schema upgrades `2026-12-inventory-connections.sql`, then
+  `2026-12-inventory-content-hash.sql`, from `spec/schema/<dialect>/upgrades/`: the engine now
+  records its provider inventory when it opens, one row per distinct observation, refreshed at most
+  hourly. If that record cannot be written, the engine still opens and writes an
+  `inventory_not_recorded` JSON line to standard error. In the production profile, set `<database prefix>_NODE_ID` where neither `HOSTNAME` nor
   `COMPUTERNAME` is set and the host is not Linux. A connection that accepts TLS 1.2
   (`<prefix>_TLS_MIN_VERSION=1.2`) writes one JSON line to standard error at startup.
 - **The provisioning and erasure parts may leave out `secrets`** when they only administer policy;

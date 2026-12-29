@@ -1215,10 +1215,12 @@ class Core(_Handle):
         dst.write(base64.b64decode(r.pop("suffix_b64")))
         return r
 
-    def open_file(self, keys_id: str, src, dst) -> int:
+    def open_file(self, keys_id: str, src, dst, *, file_id: Optional[str] = None) -> int:
         """Verifies and opens a sealed object from the seekable binary stream ``src`` into
         ``dst``; returns the plaintext length. The file signature is verified before any
-        decryption, and each chunk is checked before its plaintext is written."""
+        decryption, and each chunk is checked before its plaintext is written. With ``file_id``
+        (the file_id stored with the object's reference), another file, even a valid one under
+        the same keys, fails with context_mismatch before anything is written."""
         end = src.seek(0, 2)
         if end < 16:
             raise PqcaError("invalid_request", "the sealed object is too short")
@@ -1233,8 +1235,10 @@ class Core(_Handle):
         prefix = _read_exactly(src, plen)
         src.seek(end - 8 - flen)
         footer = _read_exactly(src, flen)
-        info = self.call("open_file_start", {"keys_id": keys_id, "prefix_b64": _b64(prefix),
-                                             "footer_b64": _b64(footer)})
+        request = {"keys_id": keys_id, "prefix_b64": _b64(prefix), "footer_b64": _b64(footer)}
+        if file_id is not None:
+            request["file_id"] = file_id
+        info = self.call("open_file_start", request)
         state = info["file_state_id"]
         try:
             for index in range(int(info["chunk_count"])):

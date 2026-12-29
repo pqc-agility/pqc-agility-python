@@ -8,6 +8,29 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+## [0.1.0b12] - 2026-12-29
+
+### Changed
+- **Uses the Rust core 0.1.0-beta.12.** No schema upgrade is needed. What to check when updating:
+  a `<prefix>_KEYS_SCHEMA` or `<prefix>_SUBJECT_SCHEMA` that is set but empty is now refused with
+  `invalid_input` (unset it to use the default schema), and a reader whose secrets-store policy
+  allowed the signing key only so that reads worked can now be refused it.
+
+### Added
+- Open a file only if it is the one you expect: `open_file(keys_id, src, dst, file_id=...)` takes
+  the file id you stored with the object's reference. Another file, even a valid one under the same
+  key, fails with `context_mismatch` before any plaintext is written.
+
+### Fixed
+- From the core: a message whose sender's clock ran ahead could be accepted a second time after
+  expired message IDs were purged; reading a protected value loaded the writer's signing key;
+  data subjects' keys were cached without a limit. An inventory row that does not parse no longer
+  stops the CBOM export or the policy evaluation (an `inventory_row_skipped` line counts such rows),
+  and a long-running engine refreshes its inventory row once a day. Details in the core's
+  changelog.
+
+## [0.1.0b11] - 2026-12-28
+
 ### Changed
 - **Uses the Rust core 0.1.0-beta.11** (0.1.0-beta.10 was tagged but never published). Before
   updating, run the schema upgrades `2026-12-inventory-connections.sql`, then

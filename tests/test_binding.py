@@ -605,6 +605,27 @@ class SansIoFiles(unittest.TestCase):
             with self.assertRaises(PqcaError):
                 core.open_file(keys, _io.BytesIO(bytes(obj)), _io.BytesIO())
 
+    def test_open_with_file_id_refuses_another_valid_file(self):
+        import io as _io
+        with Core({"config_version": 1, "profile": "development"}) as core:
+            b = {"org_id": uuid7(), "key_label": "docs", "key_version": 1}
+            keys = core.import_field_keys(
+                {"binding": b, "status": "active", "cipher": "AES-256-CTR", "mode": "symmetric",
+                 "key_b64": _b64s(secrets.token_bytes(32))},
+                {"binding": b, "status": "active", "algorithm": "HMAC-SHA512",
+                 "secret_b64": _b64s(secrets.token_bytes(64))})
+            ids, objects = [uuid7(), uuid7()], []
+            for i, file_id in enumerate(ids):
+                sealed = _io.BytesIO()
+                core.seal_file(keys, file_id, _io.BytesIO(secrets.token_bytes(5000 + i)), sealed, chunk_size=4096)
+                objects.append(sealed)
+            self.assertEqual(core.open_file(keys, objects[0], _io.BytesIO(), file_id=ids[0]), 5000)
+            out = _io.BytesIO()
+            with self.assertRaises(PqcaError) as e:
+                core.open_file(keys, objects[1], out, file_id=ids[0])
+            self.assertEqual(e.exception.reason, "context_mismatch")
+            self.assertEqual(out.getvalue(), b"")
+
     def test_open_refuses_short_and_inconsistent_objects(self):
         # A footer length or size that does not fit the object is a PqcaError (invalid_request),
         # never a ValueError or OverflowError from seeking, and nothing is written.

@@ -33,7 +33,7 @@ jobs:
           all='[
             {"os":"ubuntu-24.04","plat":"manylinux_2_28_x86_64","image":"quay.io/pypa/manylinux_2_28_x86_64@sha256:d325f4e0a9735c2dd2f37e20ebd5e3c062ad21de0f33cdb8b932d094662f0c05","lib":"libpqc_agility.so"},
             {"os":"ubuntu-24.04-arm","plat":"manylinux_2_28_aarch64","image":"quay.io/pypa/manylinux_2_28_aarch64@sha256:30c76996869faa6f490fd7f77ba3f67a87618addce04f32e7c5ce0e012777b46","lib":"libpqc_agility.so"},
-            {"os":"macos-15","plat":"macosx_11_0_arm64","deployment_target":"11.0","lib":"libpqc_agility.dylib"},
+            {"os":"macos-latest","plat":"macosx_11_0_arm64","deployment_target":"11.0","lib":"libpqc_agility.dylib"},
             {"os":"macos-15-intel","plat":"macosx_10_15_x86_64","deployment_target":"10.15","lib":"libpqc_agility.dylib"},
             {"os":"windows-2025","plat":"win_amd64","lib":"pqc_agility.dll"}
           ]'

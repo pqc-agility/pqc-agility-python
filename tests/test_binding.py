@@ -189,6 +189,10 @@ class WithPostgreSQL(unittest.TestCase):
             self.assertEqual(report["unchained_before_upgrade"], 0)
             self.assertRegex(report["last_row_hash"], r"^[0-9a-f]{64}$")
             self.assertTrue(report["last_erasure_event_id"])
+            # A report kept from an earlier verification is checked against the chain.
+            self.assertEqual(erasure.verify_event_chain(report), report)
+            with self.assertRaises(PqcaError):
+                erasure.verify_event_chain(dict(report, events=report["events"] + 1))
             # Replay checks the chain first; the counts cover the whole database.
             replay = erasure.replay_erasure_events(since, actor("RESTORE-1"))
             self.assertEqual(set(replay), {"keys_deleted", "hold_changes"})

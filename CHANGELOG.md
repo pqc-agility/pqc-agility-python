@@ -9,6 +9,10 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 ## [Unreleased]
 
 ### Added
+- `Erasure.verify_event_chain(previous)`: pass the report of an earlier verification, kept outside the database, and
+  verification also fails unless its last hash is still the hash of event number `events`
+  (events removed with the chain head set back). Verification also fails when a legal hold
+  record has no event for its placement or release. Needs the schema upgrades of this release.
 - **Legal hold records.** Each legal hold is recorded with its own identifier; a data subject can
   have several, and its keys stay held until every one is released. `Erasure.release_legal_hold(...,
   legal_hold_id=None)` releases one hold by its identifier, or every open hold of the subject.

@@ -1071,16 +1071,24 @@ class Erasure(_Handle):
              "actor": actor.to_json()},
         )["reinstated"])
 
-    def verify_event_chain(self) -> dict:
+    def verify_event_chain(self, previous: Optional[dict] = None) -> dict:
         """Verifies the erasure event hash chain; raises if an event was changed outside the
-        library or inserted between two others, if an event or the chain head is missing, or if the events written
-        before the chain began changed. Returns ``events`` (chained events, all checked),
+        library or inserted between two others, if an event or the chain head is missing, if the
+        events written before the chain began changed, or if a legal hold record has no event for
+        its placement or release. Returns ``events`` (chained events, all checked),
         ``unchained_before_upgrade`` (events written before the database upgrade that added the
-        chain: counted, not checked), ``last_row_hash`` and ``last_erasure_event_id``. Keep
-        ``last_row_hash`` and ``events`` outside the database: at the next verification the
-        saved hash must still be in the chain as the hash of event number ``events``; if not, or
-        if ``events`` fell, events were removed and the head was set back."""
-        r = self.call("verify_event_chain", {})
+        chain: counted, not checked), ``last_row_hash`` and ``last_erasure_event_id``.
+
+        Keep the result outside the database and pass it as ``previous`` next time: its
+        ``last_row_hash`` must still be the hash of event number ``events``, so events removed
+        with the chain head set back to match raise too (only those two keys are read)."""
+        request: dict = {}
+        if previous is not None:
+            request = {
+                "previous_events": int(previous["events"]),
+                "previous_last_row_hash": str(previous["last_row_hash"]),
+            }
+        r = self.call("verify_event_chain", request)
         return {
             "events": int(r["events"]),
             "unchained_before_upgrade": int(r["unchained_before_upgrade"]),

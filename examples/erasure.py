@@ -65,12 +65,12 @@ def main() -> None:
                 return f"refused ({e.reason})"
 
         # ---- A legal hold keeps everything; released, erasure can go ahead
-        held = erasure.set_legal_hold(customer, "Litigation hold LH-12", actor("LH-12"), org_id=org)
+        hold = erasure.set_legal_hold(customer, "Litigation hold LH-12", actor("LH-12"), org_id=org)
         decision = erasure.request_erasure(customer, "DSR-2026-000", "2026-12-22", actor("DSR-2026-000"),
                                            org_id=org)
-        print(f"legal hold on {held} keys: erased now {decision['erased']}")
+        print(f"legal hold {hold['legal_hold_id']} on {hold['keys']} keys: erased now {decision['erased']}")
         erasure.cancel_request(decision["request_id"], "superseded", actor("DSR-2026-000"))
-        erasure.release_legal_hold(customer, actor("LH-12"), org_id=org)
+        erasure.release_legal_hold(customer, actor("LH-12"), org_id=org, legal_hold_id=hold["legal_hold_id"])
 
         # ---- The erasure service: retention first, then the customer's request
         operator = actor("DSR-2026-001")

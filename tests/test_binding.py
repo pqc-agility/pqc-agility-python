@@ -255,6 +255,19 @@ class WithPostgreSQL(unittest.TestCase):
                 engine.call("no_such_operation", {})
             self.assertEqual(e.exception.reason, "unsupported")
 
+            # Failures are counted for monitoring (an unknown operation is not an engine failure).
+            counts = engine.security_counts()
+            self.assertEqual(counts["failures"], 3)
+            self.assertEqual(counts["by_operation"], {"open_field": 2, "count_subject_values": 1})
+            self.assertEqual(counts["by_reason"].get("policy_not_supported"), 1)
+            # Cached keys dropped at once (one label, then all) reload on the next use.
+            engine.invalidate_keys("py-contact", org_id=org)
+            engine.invalidate_keys()
+            self.assertEqual(engine.open_field("customers", "email", [row], stored), b"Alice@Example.com")
+            with self.assertRaises(PqcaError) as e:
+                engine.invalidate_keys(org_id=org)
+            self.assertEqual(e.exception.reason, "invalid_request")
+
             # The handle is shared by threads.
             results, errors = [], []
 

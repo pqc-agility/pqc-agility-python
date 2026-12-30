@@ -1,6 +1,6 @@
 [project]
 name = "pqc-agility"
-version = "0.1.0b12"
+version = "0.1.0b13"
 description = "PQC Agility for Python: post-quantum cryptographic agility for application data"
 license = "Apache-2.0"
 requires-python = ">=3.10"

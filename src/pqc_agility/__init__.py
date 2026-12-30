@@ -460,6 +460,18 @@ class Engine(_Handle):
         """Drops every cached wire record and key."""
         self.call("clear_wire_cache", {})
 
+    def invalidate_keys(self, key_label: Optional[str] = None, org_id: Optional[str] = None) -> None:
+        """Drops cached keys at once: every key, or every version of ``key_label`` (of one
+        organization when ``org_id`` is given). Call it when your queue or notification says a key
+        was revoked, disabled or destroyed; the next use reloads the key and checks its status."""
+        self.call("invalidate_keys", {"key_label": key_label, "org_id": org_id})
+
+    def security_counts(self) -> dict:
+        """Failures since the engine opened: ``since_ms``, ``failures``, and counts ``by_reason``
+        (for example ``signature_invalid``) and ``by_operation`` (for example ``open_field``).
+        Read them on your own schedule and export them to your monitoring."""
+        return self.call("security_counts", {})
+
     def rotate_batch(
         self,
         layout: dict,

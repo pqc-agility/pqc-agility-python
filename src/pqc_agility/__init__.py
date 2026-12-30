@@ -976,8 +976,8 @@ class Erasure(_Handle):
             erasure = Erasure(config)  # connects as the erasure operator's database user
             erasure.set_retention(customer_id, "AML record keeping", operator, org_id=org_id,
                                   key_label="kyc-pii", until="2031-12-31")
-            decision = erasure.request_erasure(customer_id, "DSR-2026-001", "2026-12-22",
-                                               operator, org_id=org_id)
+            decision = erasure.request_erasure_all_labels(customer_id, "DSR-2026-001", "2026-12-22",
+                                                          operator, org_id=org_id)
             print(decision["erased"], decision["deferred"])
             erased = erasure.process_due("2032-01-01", operator)  # the daily job
 

@@ -66,17 +66,17 @@ def main() -> None:
 
         # ---- A legal hold keeps everything; released, erasure can go ahead
         hold = erasure.set_legal_hold(customer, "Litigation hold LH-12", actor("LH-12"), org_id=org)
-        decision = erasure.request_erasure(customer, "DSR-2026-000", "2026-12-22", actor("DSR-2026-000"),
-                                           org_id=org)
+        decision = erasure.request_erasure_all_labels(customer, "DSR-2026-000", "2026-12-22",
+                                                      actor("DSR-2026-000"), org_id=org)
         print(f"legal hold {hold['legal_hold_id']} on {hold['keys']} keys: erased now {decision['erased']}")
         erasure.cancel_request(decision["request_id"], "superseded", actor("DSR-2026-000"))
-        erasure.release_legal_hold(customer, actor("LH-12"), org_id=org, legal_hold_id=hold["legal_hold_id"])
+        erasure.release_legal_hold(customer, hold["legal_hold_id"], actor("LH-12"), org_id=org)
 
         # ---- The erasure service: retention first, then the customer's request
         operator = actor("DSR-2026-001")
         erasure.set_retention(customer, "AML record keeping", operator, org_id=org,
                               key_label="kyc-pii", until="2031-12-31")
-        decision = erasure.request_erasure(customer, "DSR-2026-001", "2026-12-22", operator, org_id=org)
+        decision = erasure.request_erasure_all_labels(customer, "DSR-2026-001", "2026-12-22", operator, org_id=org)
         print(f"erased now: {decision['erased']}")
         for d in decision["deferred"]:
             print(f"kept: {d['key_label']} until {d['until'] or 'its retention ends'}")
@@ -92,7 +92,7 @@ def main() -> None:
         # shared database may hold other pending requests, so this example processes only its
         # own: the same request again, dated the first day after the retention ends, returns the
         # existing request and erases the rest.
-        done = erasure.request_erasure(customer, "DSR-2026-001", "2032-01-01", operator, org_id=org)
+        done = erasure.request_erasure_all_labels(customer, "DSR-2026-001", "2032-01-01", operator, org_id=org)
         print(f"erased on 2032-01-01: {done['erased']}")
         print(f"tax ID: {opens('tax_id', tax_id)}")
         if not opens("tax_id", tax_id).startswith("refused"):

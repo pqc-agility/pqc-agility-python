@@ -181,9 +181,17 @@ class WithPostgreSQL(unittest.TestCase):
             h2 = erasure.set_legal_hold(subject, "Regulator hold RH-1", actor("RH-1"))
             self.assertNotEqual(h1["legal_hold_id"], h2["legal_hold_id"])
             self.assertEqual(
-                erasure.release_legal_hold(subject, actor("LH-1"), legal_hold_id=h1["legal_hold_id"]),
+                erasure.release_legal_hold(subject, h1["legal_hold_id"], actor("LH-1")),
                 {"holds_released": 1, "keys": 0})
-            self.assertEqual(erasure.release_legal_hold(subject, actor("RH-1"))["holds_released"], 1)
+            # A missing hold id or label is refused, never read as "all".
+            for bad in (None, "", {"legal_hold_id": h2["legal_hold_id"]}):
+                with self.assertRaises(PqcaError) as e:
+                    erasure.release_legal_hold(subject, bad, actor("RH-1"))
+                self.assertEqual(e.exception.reason, "invalid_request")
+                with self.assertRaises(PqcaError) as e:
+                    erasure.request_erasure(subject, bad, "py-none", "2026-12-30", actor("RH-1"))
+                self.assertEqual(e.exception.reason, "invalid_request")
+            self.assertEqual(erasure.release_all_legal_holds(subject, actor("RH-1"))["holds_released"], 1)
             report = erasure.verify_event_chain()
             self.assertGreaterEqual(report["events"], 5)
             self.assertEqual(report["unchained_before_upgrade"], 0)

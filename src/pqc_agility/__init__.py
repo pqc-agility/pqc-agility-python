@@ -48,6 +48,16 @@ def version() -> str:
     return ffi.string(lib.pqca_version()).decode("utf-8")
 
 
+def _require_text(method: str, name: str, value) -> None:
+    """A value that narrows a call to one hold or one label: a missing one (``None``, from a
+    misspelt key, say) must not turn the call into one over every hold or label."""
+    if not isinstance(value, str) or not value:
+        raise PqcaError(
+            "invalid_request",
+            f"{method} needs {name} as a non-empty string; the method for all of them has its own name",
+        )
+
+
 def _take(p) -> Optional[str]:
     """Reads and frees (wipes) a string returned by the library."""
     if p == ffi.NULL:
@@ -1013,8 +1023,7 @@ class Erasure(_Handle):
         Example::
 
             hold = erasure.set_legal_hold(customer_id, "Litigation hold LH-12", operator, org_id=org_id)
-            erasure.release_legal_hold(customer_id, operator, org_id=org_id,
-                                       legal_hold_id=hold["legal_hold_id"])
+            erasure.release_legal_hold(customer_id, hold["legal_hold_id"], operator, org_id=org_id)
 
         Guide: https://pqcagility.dev/docs/guides/erasure/
         """
@@ -1026,13 +1035,24 @@ class Erasure(_Handle):
         return {"legal_hold_id": r["legal_hold_id"], "keys": int(r["keys"])}
 
     def release_legal_hold(
-        self, data_subject_id: str, actor: Actor, org_id: Optional[str] = None,
-        legal_hold_id: Optional[str] = None,
+        self, data_subject_id: str, legal_hold_id: str, actor: Actor, org_id: Optional[str] = None,
     ) -> dict:
-        """Releases the hold ``legal_hold_id``, or every open hold of the subject when ``None``.
-        The keys stay held while another hold is open; otherwise a waiting erasure runs at the
-        next :meth:`process_due`. Returns ``holds_released`` and ``keys`` (keys released: 0 while
-        another hold stays open)."""
+        """Releases the hold ``legal_hold_id`` (from :meth:`set_legal_hold`); to release every
+        open hold of the subject, call :meth:`release_all_legal_holds`. The keys stay held while
+        another hold is open; otherwise a waiting erasure runs at the next :meth:`process_due`.
+        Returns ``holds_released`` and ``keys`` (keys released: 0 while another hold stays
+        open)."""
+        _require_text("release_legal_hold", "legal_hold_id", legal_hold_id)
+        return self._release_holds(data_subject_id, legal_hold_id, actor, org_id)
+
+    def release_all_legal_holds(
+        self, data_subject_id: str, actor: Actor, org_id: Optional[str] = None,
+    ) -> dict:
+        """Releases every open legal hold of the subject, including holds placed before the
+        hold records existed. Returns ``holds_released`` and ``keys``."""
+        return self._release_holds(data_subject_id, None, actor, org_id)
+
+    def _release_holds(self, data_subject_id, legal_hold_id, actor, org_id) -> dict:
         r = self.call(
             "release_legal_hold",
             {"org_id": org_id, "data_subject_id": data_subject_id,
@@ -1041,12 +1061,25 @@ class Erasure(_Handle):
         return {"holds_released": int(r["holds_released"]), "keys": int(r["keys"])}
 
     def request_erasure(
-        self, data_subject_id: str, request_ref: str, today: str, actor: Actor,
-        org_id: Optional[str] = None, key_label: Optional[str] = None,
+        self, data_subject_id: str, key_label: str, request_ref: str, today: str, actor: Actor,
+        org_id: Optional[str] = None,
     ) -> dict:
-        """Requests erasure (``key_label`` ``None``: every label): erases what nothing keeps
-        and defers the rest. Returns ``request_id``, ``erased`` (labels), ``deferred`` (label,
-        ``until``, ``bases``, ``legal_hold``), and ``completed``."""
+        """Requests erasure of the subject's key ``key_label``; to erase every label, call
+        :meth:`request_erasure_all_labels`. Erases what nothing keeps and defers the rest.
+        Returns ``request_id``, ``erased`` (labels), ``deferred`` (label, ``until``, ``bases``,
+        ``legal_hold``), and ``completed``."""
+        _require_text("request_erasure", "key_label", key_label)
+        return self._request_erasure(data_subject_id, key_label, request_ref, today, actor, org_id)
+
+    def request_erasure_all_labels(
+        self, data_subject_id: str, request_ref: str, today: str, actor: Actor,
+        org_id: Optional[str] = None,
+    ) -> dict:
+        """Requests erasure of every key of the subject (every label), as
+        :meth:`request_erasure` does for one."""
+        return self._request_erasure(data_subject_id, None, request_ref, today, actor, org_id)
+
+    def _request_erasure(self, data_subject_id, key_label, request_ref, today, actor, org_id) -> dict:
         return self.call(
             "request_erasure",
             {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,

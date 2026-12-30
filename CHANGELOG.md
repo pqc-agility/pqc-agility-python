@@ -36,6 +36,11 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
   Needs the Rust core from 0.1.0-beta.14 and the schema upgrade `2026-12-erasure-chain.sql`.
 
 ### Changed
+- Error messages from the library are clearer: a cryptographic failure says what its reason
+  means (`mac_invalid`: "the value's authentication tag does not verify") instead of repeating
+  the reason, settings errors name the variable with its prefix and give file paths, and an
+  engine that cannot read the database at open gives the database's own reason. Match errors on
+  their reason, which is unchanged; the message text may still change before 1.0.
 - **Legal holds and erasure.** A key created while a legal hold is open starts out held, and an
   erasure request defers while any hold record of the subject is open. Placing a hold on a subject
   whose keys were held without a record (before this release) first records that hold, so releasing

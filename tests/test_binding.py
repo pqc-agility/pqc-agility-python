@@ -268,6 +268,27 @@ class WithPostgreSQL(unittest.TestCase):
                 engine.invalidate_keys(org_id=org)
             self.assertEqual(e.exception.reason, "invalid_request")
 
+            # Files by key label: the engine resolves the keys and makes the file_id.
+            import io as _io
+            data = secrets.token_bytes(4096 * 2 + 100)
+            sealed = _io.BytesIO()
+            info = engine.protect_file(_io.BytesIO(data), sealed, "py-contact", org_id=org, chunk_size=4096)
+            self.assertEqual((info["binding"]["key_label"], info["chunk_count"]), ("py-contact", "3"))
+            for mode in ("whole_file", "progressive"):
+                out = _io.BytesIO()
+                self.assertEqual(engine.open_file(sealed, out, "py-contact", mode=mode,
+                                                  file_id=info["file_id"]), len(data))
+                self.assertEqual(out.getvalue(), data)
+            out = _io.BytesIO()
+            self.assertEqual(engine.open_file_range(sealed, 4090, 20, out, "py-contact"), 20)
+            self.assertEqual(out.getvalue(), data[4090:4110])
+            with self.assertRaises(PqcaError) as e:
+                engine.open_file(sealed, _io.BytesIO(), "py-other")
+            self.assertEqual(e.exception.reason, "binding_mismatch")
+            with self.assertRaises(PqcaError) as e:
+                engine.open_file(sealed, _io.BytesIO(), "py-contact", file_id=uuid7())
+            self.assertEqual(e.exception.reason, "context_mismatch")
+
             # The handle is shared by threads.
             results, errors = [], []
 
@@ -617,6 +638,41 @@ class SansIoFiles(unittest.TestCase):
             obj[200] ^= 1
             with self.assertRaises(PqcaError):
                 core.open_file(keys, _io.BytesIO(bytes(obj)), _io.BytesIO())
+
+    def test_ranges_and_verification_modes(self):
+        import io as _io
+        with Core({"config_version": 1, "profile": "development"}) as core:
+            b = {"org_id": uuid7(), "key_label": "docs", "key_version": 1}
+            keys = core.import_field_keys(
+                {"binding": b, "status": "active", "cipher": "AES-256-CTR", "mode": "symmetric",
+                 "key_b64": _b64s(secrets.token_bytes(32))},
+                {"binding": b, "status": "active", "algorithm": "HMAC-SHA512",
+                 "secret_b64": _b64s(secrets.token_bytes(64))})
+            data = secrets.token_bytes(4096 * 3 + 7)
+            sealed = _io.BytesIO()
+            info = core.seal_file(keys, uuid7(), _io.BytesIO(data), sealed, chunk_size=4096)
+            self.assertEqual(int(info["object_length"]), len(sealed.getvalue()))
+            for offset, length in ((0, 1), (4000, 200), (4096, 4096), (len(data) - 7, 7), (0, len(data))):
+                out = _io.BytesIO()
+                self.assertEqual(core.open_file_range(keys, sealed, offset, length, out), length)
+                self.assertEqual(out.getvalue(), data[offset:offset + length])
+            with self.assertRaises(PqcaError) as e:
+                core.open_file_range(keys, sealed, len(data) - 1, 2, _io.BytesIO())
+            self.assertEqual(e.exception.reason, "invalid_input")
+            # A changed third chunk: whole_file writes nothing; progressive stops at that chunk.
+            obj = bytearray(sealed.getvalue())
+            obj[len(obj) - 2000] ^= 1
+            for mode, written in (("whole_file", 0), ("progressive", 8192)):
+                out = _io.BytesIO()
+                with self.assertRaises(PqcaError):
+                    core.open_file(keys, _io.BytesIO(bytes(obj)), out, mode=mode)
+                self.assertEqual(len(out.getvalue()), written, mode)
+            out = _io.BytesIO()
+            self.assertEqual(core.open_file(keys, sealed, out, mode="whole_file"), len(data))
+            self.assertEqual(out.getvalue(), data)
+            with self.assertRaises(PqcaError) as e:
+                core.open_file(keys, sealed, _io.BytesIO(), mode="later")
+            self.assertEqual(e.exception.reason, "invalid_request")
 
     def test_open_with_file_id_refuses_another_valid_file(self):
         import io as _io

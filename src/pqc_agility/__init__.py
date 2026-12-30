@@ -472,6 +472,40 @@ class Engine(_Handle):
         Read them on your own schedule and export them to your monitoring."""
         return self.call("security_counts", {})
 
+    # Files (Blueprint Section 9.4): constant memory; the application moves the bytes, the engine
+    # resolves the keys by key label.
+
+    def protect_file(self, src, dst, key_label: str, *, org_id: Optional[str] = None,
+                     chunk_size: int = 1024 * 1024) -> dict:
+        """Seals the readable binary stream ``src`` into ``dst`` under the current version of
+        ``key_label``; returns ``file_id`` (a new UUIDv7: keep it with the object's reference),
+        ``binding``, ``file_signature_b64``, ``chunk_count``, ``plaintext_length``, and
+        ``object_length``. ``chunk_size`` is a multiple of 16, at most 8 MiB.
+
+        Guide: https://pqcagility.dev/docs/guides/files/
+        """
+        request = {"key_label": key_label}
+        if org_id is not None:
+            request["org_id"] = org_id
+        return _seal_stream(self, request, src, dst, chunk_size)
+
+    def open_file(self, src, dst, key_label: str, *, mode: str = "whole_file",
+                  file_id: Optional[str] = None) -> int:
+        """Verifies and opens the sealed object in the seekable binary stream ``src`` into
+        ``dst``; returns the plaintext length. The object's key label must be ``key_label``
+        (binding_mismatch otherwise); with ``file_id``, another file fails with context_mismatch
+        before anything is written. ``mode``: ``"whole_file"`` (the default) checks every chunk
+        before writing any plaintext (two passes over ``src``); ``"progressive"`` writes each
+        chunk once it is checked, so on a failure the caller discards what was written."""
+        return _open_stream(self, {"key_label": key_label}, src, dst, mode, file_id)
+
+    def open_file_range(self, src, offset: int, length: int, dst, key_label: str, *,
+                        file_id: Optional[str] = None) -> int:
+        """Writes ``length`` plaintext bytes from ``offset`` of the sealed object in the seekable
+        stream ``src`` to ``dst``, reading only the chunks that hold them (the file signature
+        first, then each chunk checked); returns the number of bytes written."""
+        return _open_range(self, {"key_label": key_label}, src, offset, length, dst, file_id)
+
     def rotate_batch(
         self,
         layout: dict,
@@ -1028,6 +1062,122 @@ class Erasure(_Handle):
         )["reinstated"])
 
 
+def _seal_stream(h: "_Handle", start_request: dict, src, dst, chunk_size: int) -> dict:
+    """Seals ``src`` into ``dst`` through a handle's file steps; returns the result with
+    ``object_length`` (bytes written to ``dst``)."""
+    start = h.call("seal_file_start", {**start_request, "chunk_size": chunk_size})
+    state = start["file_state_id"]
+    written = 0
+    try:
+        prefix = base64.b64decode(start["prefix_b64"])
+        dst.write(prefix)
+        written += len(prefix)
+        chunk = _read_exact(src, chunk_size)
+        while True:
+            nxt = _read_exact(src, chunk_size) if len(chunk) == chunk_size else b""
+            final = len(nxt) == 0
+            if chunk or final:
+                r = h.call("seal_file_chunk", {"file_state_id": state, "plaintext_b64": _b64(chunk),
+                                               "is_final": final})
+                ct = base64.b64decode(r["ciphertext_b64"])
+                dst.write(ct)
+                written += len(ct)
+            if final:
+                break
+            chunk = nxt
+        r = h.call("seal_file_finish", {"file_state_id": state})
+    except BaseException:
+        h.call("file_close", {"file_state_id": state})
+        raise
+    suffix = base64.b64decode(r.pop("suffix_b64"))
+    dst.write(suffix)
+    r["object_length"] = str(written + len(suffix))
+    return r
+
+
+def _frame(h: "_Handle", src) -> tuple:
+    """The prefix and footer of the sealed object in the seekable stream ``src``."""
+    end = src.seek(0, 2)
+    if end < 16:
+        raise PqcaError("invalid_request", "the sealed object is too short")
+    src.seek(0)
+    plen = int(h.call("file_prefix_length", {"head_b64": _b64(_read_exactly(src, 8))})["length"])
+    src.seek(end - 8)
+    flen = int(h.call("file_footer_length", {"tail_b64": _b64(_read_exactly(src, 8))})["length"])
+    # Lengths read from the object must fit inside it before they are used to seek.
+    if plen + flen + 8 > end:
+        raise PqcaError("invalid_request", "the sealed object is truncated")
+    src.seek(0)
+    prefix = _read_exactly(src, plen)
+    src.seek(end - 8 - flen)
+    return prefix, _read_exactly(src, flen)
+
+
+def _chunk(h: "_Handle", state: str, src, index: int) -> bytes:
+    loc = h.call("file_chunk_location", {"file_state_id": state, "index": index})
+    src.seek(int(loc["offset"]))
+    return _read_exactly(src, int(loc["length"]))
+
+
+def _open_start(h: "_Handle", keys: dict, src, file_id: Optional[str]) -> tuple:
+    prefix, footer = _frame(h, src)
+    request = {**keys, "prefix_b64": _b64(prefix), "footer_b64": _b64(footer)}
+    if file_id is not None:
+        request["file_id"] = file_id
+    return h.call("open_file_start", request), prefix, footer
+
+
+def _open_stream(h: "_Handle", keys: dict, src, dst, mode: str, file_id: Optional[str]) -> int:
+    if mode not in ("whole_file", "progressive"):
+        raise PqcaError("invalid_request", "mode is whole_file or progressive")
+    info, prefix, footer = _open_start(h, keys, src, file_id)
+    state = info["file_state_id"]
+    count = int(info["chunk_count"])
+    try:
+        if mode == "whole_file":
+            # Every chunk checked against the signed footer before any plaintext is written.
+            request = {**keys, "prefix_b64": _b64(prefix)}
+            if file_id is not None:
+                request["file_id"] = file_id
+            checking = h.call("verify_file_start", request)["file_state_id"]
+            try:
+                for index in range(count):
+                    h.call("verify_file_chunk", {"file_state_id": checking,
+                                                 "ciphertext_b64": _b64(_chunk(h, state, src, index)),
+                                                 "is_final": index == count - 1})
+            except BaseException:
+                h.call("file_close", {"file_state_id": checking})
+                raise
+            h.call("verify_file_finish", {"file_state_id": checking, "footer_b64": _b64(footer)})
+        for index in range(count):
+            ct = _chunk(h, state, src, index)
+            r = h.call("open_file_chunk", {"file_state_id": state, "index": index, "ciphertext_b64": _b64(ct)})
+            dst.write(base64.b64decode(r["plaintext_b64"]))
+    finally:
+        h.call("file_close", {"file_state_id": state})
+    return int(info["plaintext_length"])
+
+
+def _open_range(h: "_Handle", keys: dict, src, offset: int, length: int, dst, file_id: Optional[str]) -> int:
+    info, _, _ = _open_start(h, keys, src, file_id)
+    state = info["file_state_id"]
+    written = 0
+    try:
+        r = h.call("file_chunks_for_range", {"file_state_id": state, "offset": offset, "length": length})
+        size = int(info["chunk_size"])
+        for index in range(int(r["first"]), int(r["last"]) + 1):
+            ct = _chunk(h, state, src, index)
+            pt = base64.b64decode(h.call("open_file_chunk", {"file_state_id": state, "index": index,
+                                                             "ciphertext_b64": _b64(ct)})["plaintext_b64"])
+            begin = max(offset - index * size, 0)
+            end = min(offset + length - index * size, len(pt))
+            dst.write(pt[begin:end])
+            written += end - begin
+    finally:
+        h.call("file_close", {"file_state_id": state})
+    return written
+
+
 def _b64(b: bytes) -> str:
     return base64.b64encode(b).decode("ascii")
 
@@ -1205,63 +1355,26 @@ class Core(_Handle):
 
         Guide: https://pqcagility.dev/docs/guides/files/
         """
-        start = self.call("seal_file_start", {"keys_id": keys_id, "file_id": file_id, "chunk_size": chunk_size})
-        state = start["file_state_id"]
-        try:
-            dst.write(base64.b64decode(start["prefix_b64"]))
-            chunk = _read_exact(src, chunk_size)
-            while True:
-                nxt = _read_exact(src, chunk_size) if len(chunk) == chunk_size else b""
-                final = len(nxt) == 0
-                if chunk or final:
-                    r = self.call("seal_file_chunk", {"file_state_id": state, "plaintext_b64": _b64(chunk),
-                                                      "is_final": final})
-                    dst.write(base64.b64decode(r["ciphertext_b64"]))
-                if final:
-                    break
-                chunk = nxt
-            r = self.call("seal_file_finish", {"file_state_id": state})
-        except BaseException:
-            self.call("file_close", {"file_state_id": state})
-            raise
-        dst.write(base64.b64decode(r.pop("suffix_b64")))
-        return r
+        return _seal_stream(self, {"keys_id": keys_id, "file_id": file_id}, src, dst, chunk_size)
 
-    def open_file(self, keys_id: str, src, dst, *, file_id: Optional[str] = None) -> int:
+    def open_file(self, keys_id: str, src, dst, *, file_id: Optional[str] = None,
+                  mode: str = "progressive") -> int:
         """Verifies and opens a sealed object from the seekable binary stream ``src`` into
         ``dst``; returns the plaintext length. The file signature is verified before any
         decryption, and each chunk is checked before its plaintext is written. With ``file_id``
         (the file_id stored with the object's reference), another file, even a valid one under
-        the same keys, fails with context_mismatch before anything is written."""
-        end = src.seek(0, 2)
-        if end < 16:
-            raise PqcaError("invalid_request", "the sealed object is too short")
-        src.seek(0)
-        plen = int(self.call("file_prefix_length", {"head_b64": _b64(_read_exactly(src, 8))})["length"])
-        src.seek(end - 8)
-        flen = int(self.call("file_footer_length", {"tail_b64": _b64(_read_exactly(src, 8))})["length"])
-        # Lengths read from the object must fit inside it before they are used to seek.
-        if plen + flen + 8 > end:
-            raise PqcaError("invalid_request", "the sealed object is truncated")
-        src.seek(0)
-        prefix = _read_exactly(src, plen)
-        src.seek(end - 8 - flen)
-        footer = _read_exactly(src, flen)
-        request = {"keys_id": keys_id, "prefix_b64": _b64(prefix), "footer_b64": _b64(footer)}
-        if file_id is not None:
-            request["file_id"] = file_id
-        info = self.call("open_file_start", request)
-        state = info["file_state_id"]
-        try:
-            for index in range(int(info["chunk_count"])):
-                loc = self.call("file_chunk_location", {"file_state_id": state, "index": index})
-                src.seek(int(loc["offset"]))
-                ct = _read_exactly(src, int(loc["length"]))
-                r = self.call("open_file_chunk", {"file_state_id": state, "index": index, "ciphertext_b64": _b64(ct)})
-                dst.write(base64.b64decode(r["plaintext_b64"]))
-        finally:
-            self.call("file_close", {"file_state_id": state})
-        return int(info["plaintext_length"])
+        the same keys, fails with context_mismatch before anything is written. ``mode``:
+        ``"progressive"`` (the default here) writes each chunk once it is checked, so on a
+        failure the caller discards what was written; ``"whole_file"`` checks every chunk
+        first and writes only if all pass (two passes over ``src``)."""
+        return _open_stream(self, {"keys_id": keys_id}, src, dst, mode, file_id)
+
+    def open_file_range(self, keys_id: str, src, offset: int, length: int, dst, *,
+                        file_id: Optional[str] = None) -> int:
+        """Writes ``length`` plaintext bytes from ``offset`` of the sealed object in the seekable
+        stream ``src`` to ``dst``, reading only the chunks that hold them (the file signature
+        first, then each chunk checked); returns the number of bytes written."""
+        return _open_range(self, {"keys_id": keys_id}, src, offset, length, dst, file_id)
 
     # Mode C subject fields (Blueprint Section 9.2): the subject key is unwrapped by the
     # application, and only after verify_subject_field succeeds.

@@ -8,6 +8,19 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+### Added
+- **Files through the engine.** `Engine.protect_file(src, dst, key_label, org_id=None,
+  chunk_size=...)` seals a stream under the current version of the label; the engine resolves the
+  keys and makes the `file_id` (keep it with the object's reference). `Engine.open_file(src, dst,
+  key_label, mode="whole_file", file_id=None)` opens it: `"whole_file"` checks every chunk before
+  writing any plaintext, `"progressive"` writes each chunk once it is checked.
+  `Engine.open_file_range(src, offset, length, dst, key_label, file_id=None)` writes only those
+  bytes, reading only the chunks that hold them. Needs the Rust core from 0.1.0-beta.14; an older
+  library refuses with `unsupported`.
+- `Core.open_file_range(keys_id, src, offset, length, dst, file_id=None)`, and a `mode` for
+  `Core.open_file` (default `"progressive"`, as before).
+- The result of `seal_file` and `protect_file` includes `object_length`.
+
 ## [0.1.0b13] - 2026-12-30
 
 ### Changed

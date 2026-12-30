@@ -173,6 +173,7 @@ class WithPostgreSQL(unittest.TestCase):
     def test_erasure_event_chain(self):
         role_env("PQCA_PY_ERA", "pqca_erase", "erase-test-only")
         with Erasure(config("PQCA_PY_ERA")) as erasure:
+            since = int(time.time() * 1000)
             subject = uuid7()
             erasure.set_retention(subject, "py-chain", actor(), until="2030-01-01")
             # Two holds on one subject: each has its own record; releasing one leaves the other.
@@ -186,9 +187,16 @@ class WithPostgreSQL(unittest.TestCase):
             report = erasure.verify_event_chain()
             self.assertGreaterEqual(report["events"], 5)
             self.assertEqual(report["unchained_before_upgrade"], 0)
+            self.assertRegex(report["last_row_hash"], r"^[0-9a-f]{64}$")
+            self.assertTrue(report["last_erasure_event_id"])
             # Replay checks the chain first; the counts cover the whole database.
-            replay = erasure.replay_erasure_events(0)
+            replay = erasure.replay_erasure_events(since, actor("RESTORE-1"))
             self.assertEqual(set(replay), {"keys_deleted", "hold_changes"})
+            # A time in seconds, or in the future, is refused.
+            for bad in (since // 1000, since + 3_600_000):
+                with self.assertRaises(PqcaError) as e:
+                    erasure.replay_erasure_events(bad, actor("RESTORE-2"))
+                self.assertEqual(e.exception.reason, "invalid_request")
 
     def test_provision_protect_search_open(self):
         role_env("PQCA_PY_POL", "pqca_pol", "pol-test-only")

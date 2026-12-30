@@ -87,11 +87,13 @@ def main() -> None:
             raise SystemExit("an erased value opened")
         print(f"tax ID: {opens('tax_id', tax_id)}")
 
-        # The scheduled job, run on the first day after the retention ends, erases the rest and
-        # reports the labels, so the application can clear their blind indexes.
-        done = erasure.process_due("2032-01-01", actor("JOB"), limit=100)
-        labels = [e["key_label"] for e in done if e["data_subject_id"] == customer]
-        print(f"erased on 2032-01-01: {labels}")
+        # In production, a daily job runs process_due(today, ...) over every pending request and
+        # reports the labels it erased, so the application can clear their blind indexes. A
+        # shared database may hold other pending requests, so this example processes only its
+        # own: the same request again, dated the first day after the retention ends, returns the
+        # existing request and erases the rest.
+        done = erasure.request_erasure(customer, "DSR-2026-001", "2032-01-01", operator, org_id=org)
+        print(f"erased on 2032-01-01: {done['erased']}")
         print(f"tax ID: {opens('tax_id', tax_id)}")
         if not opens("tax_id", tax_id).startswith("refused"):
             raise SystemExit("an erased value opened")

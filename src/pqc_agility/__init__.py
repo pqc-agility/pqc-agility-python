@@ -1072,20 +1072,29 @@ class Erasure(_Handle):
         )["reinstated"])
 
     def verify_event_chain(self) -> dict:
-        """Verifies the erasure event hash chain; raises if an event was changed, removed, or
-        inserted outside the library. Returns ``events`` (chained events, all checked) and
+        """Verifies the erasure event hash chain; raises if an event was changed or inserted
+        outside the library, if an event or the chain head is missing, or if the events written
+        before the chain began changed. Returns ``events`` (chained events, all checked),
         ``unchained_before_upgrade`` (events written before the database upgrade that added the
-        chain: counted, not checked)."""
+        chain: counted, not checked), ``last_row_hash`` and ``last_erasure_event_id``. Keep
+        ``last_row_hash`` and ``events`` outside the database and compare them next time: a
+        smaller count or an older hash means events were removed and the head was set back."""
         r = self.call("verify_event_chain", {})
-        return {"events": int(r["events"]), "unchained_before_upgrade": int(r["unchained_before_upgrade"])}
+        return {
+            "events": int(r["events"]),
+            "unchained_before_upgrade": int(r["unchained_before_upgrade"]),
+            "last_row_hash": r["last_row_hash"],
+            "last_erasure_event_id": r.get("last_erasure_event_id"),
+        }
 
-    def replay_erasure_events(self, since_epoch_ms: int) -> dict:
+    def replay_erasure_events(self, since_epoch_ms: int, actor: Actor) -> dict:
         """After a restore of the subject keys from a backup taken at ``since_epoch_ms``
-        (milliseconds since the Unix epoch): verifies the event chain first (raises if it
-        fails), then deletes again every key erased since and every key with a tombstone, and
-        sets legal holds again from the hold records. Safe to repeat. Returns ``keys_deleted``
-        and ``hold_changes``."""
-        r = self.call("replay_erasure_events", {"since_epoch_ms": since_epoch_ms})
+        (milliseconds since the Unix epoch, not later than now): verifies the event chain first
+        (raises if it fails), then deletes again every key erased since (a key created after its
+        erasure is kept) and every key with a tombstone, and sets legal holds again from the hold
+        records. Each data subject whose keys changed gets a ``replayed`` event recorded under
+        ``actor``. Safe to repeat. Returns ``keys_deleted`` and ``hold_changes``."""
+        r = self.call("replay_erasure_events", {"since_epoch_ms": since_epoch_ms, "actor": actor.to_json()})
         return {"keys_deleted": int(r["keys_deleted"]), "hold_changes": int(r["hold_changes"])}
 
 

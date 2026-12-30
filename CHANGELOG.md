@@ -29,7 +29,7 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
   `Core.open_file` (default `"progressive"`, as before).
 - The result of `seal_file` and `protect_file` includes `object_length`.
 - `Erasure.verify_event_chain()` verifies the hash chain of erasure events: it raises if an event
-  was changed or inserted outside the library, if an event or the chain head is missing, or if the
+  was changed outside the library or inserted between two others, if an event or the chain head is missing, or if the
   events written before the chain began changed. It returns `events`, `unchained_before_upgrade`
   (events written before the database upgrade that added the chain), `last_row_hash` and
   `last_erasure_event_id`; keep the hash and count outside the database and compare them next time.

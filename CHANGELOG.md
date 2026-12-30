@@ -9,6 +9,12 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 ## [Unreleased]
 
 ### Added
+- **Legal hold records.** Each legal hold is recorded with its own identifier; a data subject can
+  have several, and its keys stay held until every one is released. `Erasure.release_legal_hold(...,
+  legal_hold_id=None)` releases one hold by its identifier, or every open hold of the subject.
+- `Erasure.replay_erasure_events(since_epoch_ms)`: after a restore of the subject keys from a
+  backup, verifies the erasure event chain first, then deletes again what was erased since and sets
+  legal holds again from the records. Safe to repeat.
 - **Files through the engine.** `Engine.protect_file(src, dst, key_label, org_id=None,
   chunk_size=...)` seals a stream under the current version of the label; the engine resolves the
   keys and makes the `file_id` (keep it with the object's reference). `Engine.open_file(src, dst,
@@ -20,6 +26,15 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 - `Core.open_file_range(keys_id, src, offset, length, dst, file_id=None)`, and a `mode` for
   `Core.open_file` (default `"progressive"`, as before).
 - The result of `seal_file` and `protect_file` includes `object_length`.
+- `Erasure.verify_event_chain()` verifies the hash chain of erasure events: it raises if an event
+  was changed, removed, or inserted outside the library, and returns `events` and
+  `unchained_before_upgrade` (events written before the database upgrade that added the chain).
+  Needs the Rust core from 0.1.0-beta.14 and the schema upgrade `2026-12-erasure-chain.sql`.
+
+### Changed
+- `Erasure.set_legal_hold(...)` returns `{"legal_hold_id", "keys"}` instead of the number of keys,
+  and `Erasure.release_legal_hold(...)` returns `{"holds_released", "keys"}`. Needs the core library
+  and database upgrade of the same release (`2026-12-legal-holds.sql`).
 
 ## [0.1.0b13] - 2026-12-30
 

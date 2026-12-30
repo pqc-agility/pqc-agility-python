@@ -1005,30 +1005,40 @@ class Erasure(_Handle):
 
     def set_legal_hold(
         self, data_subject_id: str, reason: str, actor: Actor, org_id: Optional[str] = None,
-    ) -> int:
-        """Places a legal hold on every key of a data subject: erasure waits until it is
-        released. The reason must not contain personal data. Returns the number of keys held.
+    ) -> dict:
+        """Places a legal hold on a data subject: records it, with its own identifier, and holds
+        every key of the subject; erasure waits until every hold on the subject is released. The
+        reason must not contain personal data. Returns ``legal_hold_id`` and ``keys`` (keys held).
 
         Example::
 
-            erasure.set_legal_hold(customer_id, "Litigation hold LH-12", operator, org_id=org_id)
-            erasure.release_legal_hold(customer_id, operator, org_id=org_id)
+            hold = erasure.set_legal_hold(customer_id, "Litigation hold LH-12", operator, org_id=org_id)
+            erasure.release_legal_hold(customer_id, operator, org_id=org_id,
+                                       legal_hold_id=hold["legal_hold_id"])
 
         Guide: https://pqcagility.dev/docs/guides/erasure/
         """
-        return int(self.call(
+        r = self.call(
             "set_legal_hold",
             {"org_id": org_id, "data_subject_id": data_subject_id, "reason": reason,
              "actor": actor.to_json()},
-        )["keys"])
+        )
+        return {"legal_hold_id": r["legal_hold_id"], "keys": int(r["keys"])}
 
-    def release_legal_hold(self, data_subject_id: str, actor: Actor, org_id: Optional[str] = None) -> int:
-        """Releases a legal hold; a waiting erasure runs at the next :meth:`process_due`.
-        Returns the number of keys released."""
-        return int(self.call(
+    def release_legal_hold(
+        self, data_subject_id: str, actor: Actor, org_id: Optional[str] = None,
+        legal_hold_id: Optional[str] = None,
+    ) -> dict:
+        """Releases the hold ``legal_hold_id``, or every open hold of the subject when ``None``.
+        The keys stay held while another hold is open; otherwise a waiting erasure runs at the
+        next :meth:`process_due`. Returns ``holds_released`` and ``keys`` (keys released: 0 while
+        another hold stays open)."""
+        r = self.call(
             "release_legal_hold",
-            {"org_id": org_id, "data_subject_id": data_subject_id, "actor": actor.to_json()},
-        )["keys"])
+            {"org_id": org_id, "data_subject_id": data_subject_id,
+             "legal_hold_id": legal_hold_id, "actor": actor.to_json()},
+        )
+        return {"holds_released": int(r["holds_released"]), "keys": int(r["keys"])}
 
     def request_erasure(
         self, data_subject_id: str, request_ref: str, today: str, actor: Actor,
@@ -1060,6 +1070,23 @@ class Erasure(_Handle):
             {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
              "actor": actor.to_json()},
         )["reinstated"])
+
+    def verify_event_chain(self) -> dict:
+        """Verifies the erasure event hash chain; raises if an event was changed, removed, or
+        inserted outside the library. Returns ``events`` (chained events, all checked) and
+        ``unchained_before_upgrade`` (events written before the database upgrade that added the
+        chain: counted, not checked)."""
+        r = self.call("verify_event_chain", {})
+        return {"events": int(r["events"]), "unchained_before_upgrade": int(r["unchained_before_upgrade"])}
+
+    def replay_erasure_events(self, since_epoch_ms: int) -> dict:
+        """After a restore of the subject keys from a backup taken at ``since_epoch_ms``
+        (milliseconds since the Unix epoch): verifies the event chain first (raises if it
+        fails), then deletes again every key erased since and every key with a tombstone, and
+        sets legal holds again from the hold records. Safe to repeat. Returns ``keys_deleted``
+        and ``hold_changes``."""
+        r = self.call("replay_erasure_events", {"since_epoch_ms": since_epoch_ms})
+        return {"keys_deleted": int(r["keys_deleted"]), "hold_changes": int(r["hold_changes"])}
 
 
 def _seal_stream(h: "_Handle", start_request: dict, src, dst, chunk_size: int) -> dict:

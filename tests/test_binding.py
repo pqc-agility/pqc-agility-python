@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 import pqc_agility
-from pqc_agility import Actor, Core, Engine, PqcaError, Provisioning
+from pqc_agility import Actor, Core, Engine, Erasure, PqcaError, Provisioning
 from pqc_agility._ffi import CDEF
 
 # The Rust repository, pinned as the `rust` submodule (PQCA_RUST_DIR overrides it).
@@ -170,6 +170,26 @@ def actor(ref: str = "PY-1") -> Actor:
 
 @unittest.skipUnless(HOST and PORT, "PQCA_TEST_PG_HOST / PQCA_TEST_PG_PORT not set")
 class WithPostgreSQL(unittest.TestCase):
+    def test_erasure_event_chain(self):
+        role_env("PQCA_PY_ERA", "pqca_erase", "erase-test-only")
+        with Erasure(config("PQCA_PY_ERA")) as erasure:
+            subject = uuid7()
+            erasure.set_retention(subject, "py-chain", actor(), until="2030-01-01")
+            # Two holds on one subject: each has its own record; releasing one leaves the other.
+            h1 = erasure.set_legal_hold(subject, "Litigation hold LH-1", actor("LH-1"))
+            h2 = erasure.set_legal_hold(subject, "Regulator hold RH-1", actor("RH-1"))
+            self.assertNotEqual(h1["legal_hold_id"], h2["legal_hold_id"])
+            self.assertEqual(
+                erasure.release_legal_hold(subject, actor("LH-1"), legal_hold_id=h1["legal_hold_id"]),
+                {"holds_released": 1, "keys": 0})
+            self.assertEqual(erasure.release_legal_hold(subject, actor("RH-1"))["holds_released"], 1)
+            report = erasure.verify_event_chain()
+            self.assertGreaterEqual(report["events"], 5)
+            self.assertEqual(report["unchained_before_upgrade"], 0)
+            # Replay checks the chain first; the counts cover the whole database.
+            replay = erasure.replay_erasure_events(0)
+            self.assertEqual(set(replay), {"keys_deleted", "hold_changes"})
+
     def test_provision_protect_search_open(self):
         role_env("PQCA_PY_POL", "pqca_pol", "pol-test-only")
         role_env("PQCA_PY_PROV", "pqca_prov", "prov-test-only")

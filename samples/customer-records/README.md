@@ -65,8 +65,8 @@ against PostgreSQL 19 over TLS, every request carrying the bearer token:
   Content*, is the sample's own choice: answers carry personal data, so they are `no-store`.
 - **API scan** (active, from `/openapi.json`, with the ids of a real customer and legal hold as the
   path parameters' examples, so the attacks reach each route's logic): 0 failures, 0 warnings of
-  120 rules. About 900 attack requests: most stopped at input validation (422); the email search
-  took 115 attack strings through the library and SQL; no answer was a 500 and the service logged
+  120 rules. About 950 attack requests: most stopped at input validation (422); the email search
+  took 117 attack bodies through the library and SQL; no answer was a 500 and the service logged
   no error.
 
 To repeat it against your own copy, run the service, then (`TOKEN` is `SAMPLE_API_TOKEN`; with a

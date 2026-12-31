@@ -1,0 +1,71 @@
+name: tryout
+
+# A newcomer's first program on Windows and macOS, installed from the published package as the
+# website's Install section says. By hand, once per release (not on every push: CI stays lean).
+# Run it from the release tag, so the example is the released one:
+#   gh workflow run tryout -R pqc-agility/pqc-agility-python --ref <commit> -f commit=<commit> -f version=0.1.0-beta.15
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "The package's commit the website installs (full id)"
+        required: true
+        type: string
+      version:
+        description: "The Rust core's release, such as 0.1.0-beta.15"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tryout:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-windows, lib: pqc_agility.dll }
+          - { os: macos-latest, target: aarch64-macos, lib: libpqc_agility.dylib }
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+      TARGET: ${{ matrix.target }}
+      LIB: ${{ matrix.lib }}
+    steps:
+      - name: The version
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version: $VERSION"; exit 1; }'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: pip install and the core's library, then the first example (core.py)
+        run: |
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit id: $COMMIT"; exit 1; }
+          mkdir app && cd app
+          python -m venv .venv
+          py=.venv/bin/python; [ -x "$py" ] || py=.venv/Scripts/python.exe
+          "$py" -m pip install -q "https://github.com/pqc-agility/pqc-agility-python/archive/$COMMIT.zip"
+          base=https://github.com/pqc-agility/pqc-agility-rust/releases/download/v$VERSION
+          file=pqc-agility-c-$VERSION-$TARGET.tar.gz
+          curl -fsSLO "$base/$file" && curl -fsSLO "$base/SHA256SUMS"
+          grep "  $file\$" SHA256SUMS > mine.sha256
+          if command -v sha256sum > /dev/null; then sha256sum --check mine.sha256; else shasum -a 256 --check mine.sha256; fi
+          mkdir -p pqca-lib && tar xzf "$file" -C pqca-lib --strip-components=1
+          PQCA_LIBRARY="$PWD/pqca-lib/$LIB"
+          if command -v cygpath > /dev/null; then PQCA_LIBRARY=$(cygpath -w "$PQCA_LIBRARY"); fi
+          export PQCA_LIBRARY
+          cp ../examples/core.py .
+          out=$("$py" core.py | tr -d '\r')
+          printf '%s\n' "$out"
+          grep -qx "signature valid: True" <<< "$out" && grep -qx "signature valid for a changed message: False" <<< "$out" &&
+            grep -q "same 32-byte secret: True" <<< "$out" || { echo "core.py printed something else"; exit 1; }

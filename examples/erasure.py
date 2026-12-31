@@ -96,7 +96,7 @@ def main() -> None:
         # (erasure.today()): a later day is refused, as it would erase data early. This example
         # moves time forward to 2032, so it asks for that explicitly.
         done = erasure.request_erasure_all_labels(customer, "DSR-2026-001", "2032-01-01", operator, org_id=org,
-                                                  allow_future_day=True)
+                                                  simulate_future_date=True)
         print(f"erased on 2032-01-01: {done['erased']}")
         print(f"tax ID: {opens('tax_id', tax_id)}")
         if not opens("tax_id", tax_id).startswith("refused"):

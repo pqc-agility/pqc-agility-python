@@ -1075,7 +1075,7 @@ class Erasure(_Handle):
 
     def request_erasure(
         self, data_subject_id: str, key_label: str, request_ref: str, today: str, actor: Actor,
-        org_id: Optional[str] = None, *, allow_future_day: bool = False,
+        org_id: Optional[str] = None, *, simulate_future_date: bool = False,
     ) -> dict:
         """Requests erasure of the subject's key ``key_label``; to erase every label, call
         :meth:`request_erasure_all_labels`. Erases what nothing keeps and defers the rest.
@@ -1084,37 +1084,37 @@ class Erasure(_Handle):
 
         ``today`` is today's date (:meth:`today`): a later day is refused (``invalid_request``), as
         it would erase data before its retention ends; exactly with ``erasure.time_zone``, and with
-        one day of tolerance without it (today is then the UTC date). ``allow_future_day=True`` is
+        one day of tolerance without it (today is then the UTC date). ``simulate_future_date=True`` is
         only for tests that move time forward."""
         _require_text("request_erasure", "key_label", key_label)
-        return self._request_erasure(data_subject_id, key_label, request_ref, today, actor, org_id, allow_future_day)
+        return self._request_erasure(data_subject_id, key_label, request_ref, today, actor, org_id, simulate_future_date)
 
     def request_erasure_all_labels(
         self, data_subject_id: str, request_ref: str, today: str, actor: Actor,
-        org_id: Optional[str] = None, *, allow_future_day: bool = False,
+        org_id: Optional[str] = None, *, simulate_future_date: bool = False,
     ) -> dict:
         """Requests erasure of every key of the subject (every label), as
         :meth:`request_erasure` does for one."""
-        return self._request_erasure(data_subject_id, None, request_ref, today, actor, org_id, allow_future_day)
+        return self._request_erasure(data_subject_id, None, request_ref, today, actor, org_id, simulate_future_date)
 
-    def _request_erasure(self, data_subject_id, key_label, request_ref, today, actor, org_id, allow_future_day) -> dict:
+    def _request_erasure(self, data_subject_id, key_label, request_ref, today, actor, org_id, simulate_future_date) -> dict:
         return self.call(
             "request_erasure",
             {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
              "request_ref": request_ref, "today": today, "actor": actor.to_json(),
-             **_future_day("request_erasure", allow_future_day)},
+             **_future_day("request_erasure", simulate_future_date)},
         )
 
-    def process_due(self, today: str, actor: Actor, limit: int = 100, *, allow_future_day: bool = False) -> list:
+    def process_due(self, today: str, actor: Actor, limit: int = 100, *, simulate_future_date: bool = False) -> list:
         """The daily job: erases deferred labels that nothing keeps any more (at most ``limit``
         requests). Returns the labels erased, so the application can clear their blind indexes.
 
         ``today`` is today's date (:meth:`today`): a later day is refused (``invalid_request``), as
         it would erase data before its retention ends. A daily job calls :meth:`process_due_today`;
-        a date is for catching up a missed day. ``allow_future_day=True`` is only for tests that
+        a date is for catching up a missed day. ``simulate_future_date=True`` is only for tests that
         move time forward."""
         return self.call("process_due", {"today": today, "limit": limit, "actor": actor.to_json(),
-                                         **_future_day("process_due", allow_future_day)})["erased"]
+                                         **_future_day("process_due", simulate_future_date)})["erased"]
 
     def process_due_today(self, actor: Actor, limit: int = 100) -> list:
         """:meth:`process_due` for today's date in the configured erasure time zone
@@ -1717,8 +1717,8 @@ class Core(_Handle):
 def _future_day(method: str, allow: object) -> dict:
     """The request field for a future day, sent only when asked for (tests that move time forward)."""
     if not isinstance(allow, bool):
-        raise PqcaError("invalid_request", f"{method}: allow_future_day is True or False")
-    return {"allow_future_day": True} if allow else {}
+        raise PqcaError("invalid_request", f"{method}: simulate_future_date is True or False")
+    return {"simulate_future_date": True} if allow else {}
 
 
 def _previous_report(previous: Any, method: str) -> dict:

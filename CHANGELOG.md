@@ -30,7 +30,7 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 - `request_erasure`, `request_erasure_all_labels` and `process_due` refuse a `today` more than one
   day after the clock's UTC date (`invalid_request`): it would erase data before its retention
-  ends. Tests that move time forward pass `allow_future_day=True`.
+  ends. Tests that move time forward pass `simulate_future_date=True`.
 - `verify_event_chain_with_checkpoints` refuses a call that ends with no checkpoint to check (an
   empty list without `include_stored`, or nothing stored); `checkpoints_checked` counts each
   checkpoint once.

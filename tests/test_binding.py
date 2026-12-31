@@ -959,7 +959,7 @@ class EngineModeCAndWire(unittest.TestCase):
             def job(today):
                 mine = []
                 for _ in range(50):
-                    batch = erasure.process_due(today, actor("DAILY-ERASURE"), allow_future_day=True)
+                    batch = erasure.process_due(today, actor("DAILY-ERASURE"), simulate_future_date=True)
                     mine += [e for e in batch if e["data_subject_id"] == subject]
                     if not batch:
                         return mine
@@ -969,7 +969,7 @@ class EngineModeCAndWire(unittest.TestCase):
             # purpose: it would erase the tax ID five years early.
             for early in (lambda: erasure.process_due("2032-01-01", actor("DAILY-ERASURE")),
                           lambda: erasure.request_erasure_all_labels(subject, "PY-DSR-3", "2032-01-01", actor(), org_id=org),
-                          lambda: erasure.process_due("2032-01-01", actor(), allow_future_day="yes")):
+                          lambda: erasure.process_due("2032-01-01", actor(), simulate_future_date="yes")):
                 with self.assertRaises(PqcaError) as e:
                     early()
                 self.assertEqual(e.exception.reason, "invalid_request")

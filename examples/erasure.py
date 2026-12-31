@@ -19,6 +19,7 @@ Run: ``examples/run.sh erasure`` (see the README).
 import json
 import os
 import secrets
+import tempfile
 import time
 from pathlib import Path
 
@@ -97,6 +98,27 @@ def main() -> None:
         print(f"tax ID: {opens('tax_id', tax_id)}")
         if not opens("tax_id", tax_id).startswith("refused"):
             raise SystemExit("an erased value opened")
+
+    # ---- Evidence: a signed checkpoint of the erasure event chain
+    # Every erasure and hold is an event in a hash chain. A checkpoint signs the chain's position
+    # with a key the database cannot use, so someone with database access cannot rebuild or
+    # shorten the chain unnoticed. In production the signer is a KMS key (audit_checkpoints.signer)
+    # and the trusted public keys come from configuration; this example generates a key file.
+    with Provisioning(with_database(config, "PQCA_PROV")) as provisioning:
+        key = provisioning.generate_checkpoint_key()
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "checkpoint-key.json")
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8") as f:
+            f.write(key["key_file"])
+        signed = {**with_database(config, "PQCA_ERASE"), "audit_checkpoints": {
+            "signer": {"kind": "key_file", "path": path},
+            "trusted_keys": {key["signer_key_id"]: key["public_key_b64"]},
+        }}
+        with Erasure(signed) as evidence:
+            checkpoint = evidence.write_erasure_checkpoint()  # keep a copy outside the database
+            report = evidence.verify_event_chain_with_checkpoints([checkpoint])
+            print(f"erasure event chain intact: {report['events']} events, "
+                  f"{report['checkpoints_checked']} checkpoint checked")
 
 
 def config_file() -> str:

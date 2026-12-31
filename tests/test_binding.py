@@ -285,6 +285,24 @@ class WithPostgreSQL(unittest.TestCase):
             with Provisioning(config("PQCA_PY_PROV", audit_checkpoints=signed)) as prov:
                 with self.assertRaises(PqcaError):
                     prov.write_checkpoint()
+            # The same signer serves the erasure event chain, under the erasure operator's role.
+            role_env("PQCA_PY_ERA", "pqca_erase", "erase-test-only")
+            with Erasure(config("PQCA_PY_ERA", audit_checkpoints=signed)) as erasure:
+                report = erasure.verify_event_chain()
+                cp = erasure.write_erasure_checkpoint()
+                self.assertEqual(cp["chain_name"], "data_subject_erasure_events")
+                self.assertEqual(cp["event_count"], str(report["events"]))
+                self.assertIn(cp, erasure.erasure_checkpoints())
+                checked = erasure.verify_event_chain_with_checkpoints([cp], include_stored=True, previous=report)
+                self.assertEqual(checked, dict(report, checkpoints_checked=2))
+                past = dict(cp, event_count=str(report["events"] + 1))
+                with self.assertRaises(PqcaError):
+                    erasure.verify_event_chain_with_checkpoints([past])
+                for bad in ({"checkpoints": cp}, {"checkpoints": [cp], "previous": {}},
+                            {"checkpoints": [cp], "include_stored": "yes"}):
+                    with self.assertRaises(PqcaError) as e:
+                        erasure.verify_event_chain_with_checkpoints(**bad)
+                    self.assertEqual(e.exception.reason, "invalid_request")
 
         # Runtime: protect, search, open; tampering and record substitution fail closed.
         with Engine(config("PQCA_PY_RT", required=["AES-256-CTR", "ML-DSA-65", "HMAC-SHA512"], service_name=service)) as engine:

@@ -1134,27 +1134,54 @@ class Erasure(_Handle):
         head set back to match raise too (only those two keys are read). A missing report
         (``None``), or one whose values are missing or of the wrong type, is refused, never read
         as "no earlier report"."""
-        events = previous.get("events") if isinstance(previous, dict) else None
-        last = previous.get("last_row_hash") if isinstance(previous, dict) else None
-        if (
-            not isinstance(events, int) or isinstance(events, bool) or events < 0
-            or not isinstance(last, str) or not last
-        ):
-            raise PqcaError(
-                "invalid_request",
-                "verify_event_chain_with needs the result of an earlier verification "
-                "(events, last_row_hash); without one, call verify_event_chain",
-            )
-        return self._verify_event_chain({"previous_events": events, "previous_last_row_hash": last})
+        return self._verify_event_chain(_previous_report(previous, "verify_event_chain_with"))
+
+    def verify_event_chain_with_checkpoints(
+        self, checkpoints: Sequence[dict], include_stored: bool = False, previous: Optional[dict] = None
+    ) -> dict:
+        """:meth:`verify_event_chain` (with ``previous``: :meth:`verify_event_chain_with`), and
+        also checks the chain against signed checkpoints, under the
+        ``audit_checkpoints.trusted_keys`` of the configuration: pass the copies kept outside the
+        database; ``include_stored`` also checks the rows in ``data_subject_erasure_checkpoints``.
+        A rebuilt chain, removed events, an unknown key, a checkpoint of the audit chain, or one
+        past the end of the chain raise. Returns the :meth:`verify_event_chain` result plus
+        ``checkpoints_checked``.
+
+        Example::
+
+            report = erasure.verify_event_chain_with_checkpoints(load_external_copies())
+        """
+        if isinstance(checkpoints, (str, bytes, dict)) or not isinstance(checkpoints, Sequence):
+            raise PqcaError("invalid_request",
+                            "verify_event_chain_with_checkpoints needs a list of checkpoints (it may be empty)")
+        if not isinstance(include_stored, bool):
+            raise PqcaError("invalid_request", "include_stored is True or False")
+        request = {"checkpoints": list(checkpoints), "include_stored": include_stored}
+        if previous is not None:
+            request.update(_previous_report(previous, "verify_event_chain_with_checkpoints"))
+        return self._verify_event_chain(request)
+
+    def write_erasure_checkpoint(self) -> dict:
+        """Writes a signed checkpoint of the erasure event chain with ``audit_checkpoints.signer``
+        (one signer serves both chains; erasure operator credential). Keep the returned record
+        outside the database too: a write-once bucket, a ticket, or a log service."""
+        return self.call("write_erasure_checkpoint", {})
+
+    def erasure_checkpoints(self) -> list:
+        """The checkpoints stored in ``data_subject_erasure_checkpoints``, oldest first."""
+        return list(self.call("erasure_checkpoints", {})["checkpoints"])
 
     def _verify_event_chain(self, request: dict) -> dict:
         r = self.call("verify_event_chain", request)
-        return {
+        report = {
             "events": int(r["events"]),
             "unchained_before_upgrade": int(r["unchained_before_upgrade"]),
             "last_row_hash": r["last_row_hash"],
             "last_erasure_event_id": r.get("last_erasure_event_id"),
         }
+        if "checkpoints" in request:
+            report["checkpoints_checked"] = int(r["checkpoints_checked"])
+        return report
 
     def replay_erasure_events(self, since_epoch_ms: int, actor: Actor) -> dict:
         """After a restore of the subject keys from a backup taken at ``since_epoch_ms``
@@ -1649,3 +1676,20 @@ class Core(_Handle):
     def random_bytes(self, length: int) -> bytes:
         """Random bytes from the core's first provider."""
         return base64.b64decode(self.call("random_bytes", {"length": length})["bytes_b64"])
+
+
+def _previous_report(previous: Any, method: str) -> dict:
+    """The request fields of a report saved from an earlier verification; a missing or malformed
+    report is refused, never read as "no earlier report"."""
+    events = previous.get("events") if isinstance(previous, dict) else None
+    last = previous.get("last_row_hash") if isinstance(previous, dict) else None
+    if (
+        not isinstance(events, int) or isinstance(events, bool) or events < 0
+        or not isinstance(last, str) or not last
+    ):
+        raise PqcaError(
+            "invalid_request",
+            f"{method} needs the result of an earlier verification "
+            "(events, last_row_hash); without one, call verify_event_chain",
+        )
+    return {"previous_events": events, "previous_last_row_hash": last}

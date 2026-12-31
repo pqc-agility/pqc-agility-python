@@ -11,7 +11,7 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 ### Added
 
 - Erasure dates in a named time zone: configuration `erasure.time_zone`, an IANA name such as
-  `Asia/Kolkata` or `America/New_York` (default UTC). `Erasure.today()`, `Erasure.time_zone()` and `Erasure.process_due_today(actor, limit=100)`: today's date there, and the
+  `Asia/Kolkata` or `America/New_York` (none by default: the UTC date, with one day of tolerance in the refusal). `Erasure.today()`, `Erasure.time_zone()` and `Erasure.process_due_today(actor, limit=100)`: today's date there, and the
   daily job without a date; a later day is then refused exactly. An unknown name, an abbreviation
   (`IST`), a fixed offset (`+05:30`) or other letter case is refused when the service starts
   (`invalid_config`). Times stay in UTC in the database.

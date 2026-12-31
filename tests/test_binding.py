@@ -908,6 +908,75 @@ class EngineModeCAndWire(unittest.TestCase):
                 engine.open_wire(env, "b2b", receiver, endpoint="POST /v1/refunds")
             self.assertEqual(e.exception.reason, "context_mismatch")
 
+    def test_erasure_of_subject_fields(self):
+        """Erasure end to end: one label now; every label, with one kept by a retention rule until
+        the daily job erases it; erased values no longer open, kept ones do; a reinstated label
+        takes new values."""
+        role_env("PQCA_PY_WPOL", "pqca_pol", "pol-test-only")
+        role_env("PQCA_PY_WPROV", "pqca_prov", "prov-test-only")
+        role_env("PQCA_PY_WRT", "pqca_rt", "rt-test-only")
+        role_env("PQCA_PY_ERA", "pqca_erase", "erase-test-only")
+        org, service = uuid7(), f"py-e-{uuid7()[24:]}"
+        with Provisioning(config("PQCA_PY_WPOL")) as admin:
+            admin.assign_profile("NIST_FIPS", "2026-01-01", actor(), org_id=org)
+        with Provisioning(config("PQCA_PY_WPROV")) as prov:
+            for label, column in (("py-contact-c", "email"), ("py-kyc-c", "tax_id")):
+                prov.add_key_version(label, actor(), org_id=org, subject_kek=True)
+                prov.upsert_field_policy(
+                    actor(), service_name=service, table_name="people", column_name=column,
+                    classification="sensitive", key_label=label, data_subject_scope=True,
+                )
+        subject, row = uuid7(), [uuid7()]
+        with Engine(config("PQCA_PY_WRT", service_name=service)) as engine, Erasure(config("PQCA_PY_ERA")) as erasure:
+            def opens(column, value, refused="key_not_found"):
+                try:
+                    return engine.open_subject_field("people", column, row, value, subject)
+                except PqcaError as e:
+                    self.assertEqual(e.reason, refused)
+                    return None
+
+            email = engine.protect_subject_field("people", "email", row, b"a@example.com", subject, org_id=org)
+            tax_id = engine.protect_subject_field("people", "tax_id", row, b"ABCDE1234F", subject, org_id=org)
+            erasure.set_retention(subject, "AML record keeping", actor(), org_id=org, key_label="py-kyc-c",
+                                  until="2031-12-31")
+
+            one = erasure.request_erasure(subject, "py-contact-c", "PY-DSR-1", "2026-12-31", actor(), org_id=org)
+            self.assertEqual((one["erased"], one["deferred"], one["completed"]), (["py-contact-c"], [], True))
+            self.assertIsNone(opens("email", email))
+            self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
+
+            every = erasure.request_erasure_all_labels(subject, "PY-DSR-2", "2026-12-31", actor(), org_id=org)
+            self.assertEqual(every["erased"], [])
+            self.assertEqual([(d["key_label"], d["until"], d["legal_hold"]) for d in every["deferred"]],
+                             [("py-kyc-c", "2031-12-31", False)])
+            self.assertFalse(every["completed"])
+
+            # The daily job (it serves every request in the database): nothing of this subject
+            # while the rule runs; the tax ID once it has ended.
+            def job(today):
+                mine = []
+                for _ in range(50):
+                    batch = erasure.process_due(today, actor("DAILY-ERASURE"))
+                    mine += [e for e in batch if e["data_subject_id"] == subject]
+                    if not batch:
+                        return mine
+                self.fail("process_due kept erasing")
+
+            self.assertEqual(job("2031-12-30"), [])
+            self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
+            done = job("2032-01-01")
+            self.assertEqual([(e["request_id"], e["org_id"], e["key_label"]) for e in done],
+                             [(every["request_id"], org, "py-kyc-c")])
+            self.assertIsNone(opens("tax_id", tax_id))
+
+            # Reinstated (say the person signs up again): new values, under a new key.
+            self.assertEqual(erasure.reinstate(subject, "py-contact-c", actor(), org_id=org), 1)
+            again = engine.protect_subject_field("people", "email", row, b"b@example.com", subject, org_id=org)
+            self.assertEqual(opens("email", again), b"b@example.com")
+            # A value from before the erasure stays refused. The value does not name its subject
+            # key, so it is checked against the new key and fails as signature_invalid.
+            self.assertIsNone(opens("email", email, refused="signature_invalid"))
+
 
 if __name__ == "__main__":
     unittest.main()

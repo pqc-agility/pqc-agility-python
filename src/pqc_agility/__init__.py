@@ -1110,7 +1110,12 @@ class Erasure(_Handle):
 
     def reinstate(self, data_subject_id: str, key_label: str, actor: Actor, org_id: Optional[str] = None) -> int:
         """Lifts the tombstone of an erased label, so new values may be written under it again;
-        returns the number of tombstones lifted."""
+        returns the number of tombstones lifted.
+
+        Erasure is one-way: give a person who comes back a new ``data_subject_id``, so their old
+        history stays apart. Keep this for undoing a mistaken erasure, after clearing the person's
+        values from before it: those never open again (``key_not_found`` before reinstatement,
+        ``signature_invalid`` after it, as they are checked against the new key)."""
         return int(self.call(
             "reinstate",
             {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,

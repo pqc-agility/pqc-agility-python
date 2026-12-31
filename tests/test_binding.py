@@ -293,8 +293,17 @@ class WithPostgreSQL(unittest.TestCase):
                 self.assertEqual(cp["chain_name"], "data_subject_erasure_events")
                 self.assertEqual(cp["event_count"], str(report["events"]))
                 self.assertIn(cp, erasure.erasure_checkpoints())
-                checked = erasure.verify_event_chain_with_checkpoints([cp], include_stored=True, previous=report)
-                self.assertEqual(checked, dict(report, checkpoints_checked=2))
+                # Stored checkpoints too: those of other runs in a shared database are under keys
+                # not trusted here, and are refused.
+                stored = erasure.erasure_checkpoints()
+                if all(c["signer_key_id"] == key["signer_key_id"] for c in stored):
+                    checked = erasure.verify_event_chain_with_checkpoints([cp], include_stored=True, previous=report)
+                    self.assertEqual(checked, dict(report, checkpoints_checked=1 + len(stored)))
+                else:
+                    with self.assertRaises(PqcaError):
+                        erasure.verify_event_chain_with_checkpoints([cp], include_stored=True)
+                self.assertEqual(erasure.verify_event_chain_with_checkpoints([cp], previous=report),
+                                 dict(report, checkpoints_checked=1))
                 past = dict(cp, event_count=str(report["events"] + 1))
                 with self.assertRaises(PqcaError):
                     erasure.verify_event_chain_with_checkpoints([past])

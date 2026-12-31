@@ -112,7 +112,7 @@ class CustomerRecords(unittest.TestCase):
 
         # The day after the retention period ends, the job erases the rest.
         until = dt.date.fromisoformat(app.years_after(dt.datetime.now(dt.UTC).date(), 5).isoformat())
-        jobs.process_due((until + dt.timedelta(days=1)).isoformat())
+        jobs.process_due((until + dt.timedelta(days=1)).isoformat(), allow_future_day=True)
         self.assertIsNone(self.get(customer)["tax_id"])
 
     def test_erasure_without_hold(self):

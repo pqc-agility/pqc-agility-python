@@ -21,6 +21,15 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
   erasure example writes and checks a checkpoint. Needs the schema upgrade
   `2027-01-erasure-checkpoints.sql`.
 
+### Changed
+
+- `request_erasure`, `request_erasure_all_labels` and `process_due` refuse a `today` more than one
+  day after the clock's UTC date (`invalid_request`): it would erase data before its retention
+  ends. Tests that move time forward pass `allow_future_day=True`.
+- `verify_event_chain_with_checkpoints` refuses a call that ends with no checkpoint to check (an
+  empty list without `include_stored`, or nothing stored); `checkpoints_checked` counts each
+  checkpoint once.
+
 ### Documentation
 
 - `reinstate`: erasure is one-way. A person who comes back gets a new data subject id; reinstate only to

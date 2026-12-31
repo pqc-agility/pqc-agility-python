@@ -21,8 +21,8 @@ The request bodies, with their patterns, are in `/openapi.json`; the `curl` line
 `jobs.py process-due` is the daily job: it erases what a retention period or a hold kept until
 now. Run it from a scheduler (a cron entry, a Kubernetes CronJob, a queue). It needs no API token.
 `jobs.py` refuses a day after today, which would erase data before its retention period ends; the
-library's `process_due` itself erases whatever is due on the day it is given, so a scheduler of
-your own must also pass today's date (UTC), from the clock.
+library's `process_due` refuses one too (more than a day after the clock's UTC date), so a
+scheduler of your own passes today's date from the clock.
 
 ## How it uses the library
 

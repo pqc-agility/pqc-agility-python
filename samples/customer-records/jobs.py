@@ -8,8 +8,9 @@ same environment as the service (no API token needed):
     python jobs.py process-due 2026-12-30 # a missed day, to catch up; never a day after today
 
 A day after today would erase data before its retention period ends, so the command refuses
-one (the tests call ``process_due`` directly to move time forward). Prints one line per label
-erased. Running it twice the same day does nothing the second time.
+one, and so does the library (with one day of tolerance); the tests move time forward with
+``process_due(day, allow_future_day=True)``. Prints one line per label erased. Running it twice
+the same day does nothing the second time.
 """
 
 from __future__ import annotations
@@ -54,11 +55,11 @@ def sweep(svc: app.Service) -> int:
     return changed
 
 
-def process_due(day: str) -> list[dict]:
+def process_due(day: str, allow_future_day: bool = False) -> list[dict]:
     svc = app.Service(serves_requests=False)
     try:
         actor = Actor(actor_id=svc.actor_id, correlation_id=str(uuid.uuid7()), request_ref="DAILY-ERASURE")
-        erased_labels = svc.erasure.process_due(day, actor)
+        erased_labels = svc.erasure.process_due(day, actor, allow_future_day=allow_future_day)
         sweep(svc)
         return erased_labels
     finally:

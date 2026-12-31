@@ -1075,34 +1075,44 @@ class Erasure(_Handle):
 
     def request_erasure(
         self, data_subject_id: str, key_label: str, request_ref: str, today: str, actor: Actor,
-        org_id: Optional[str] = None,
+        org_id: Optional[str] = None, *, allow_future_day: bool = False,
     ) -> dict:
         """Requests erasure of the subject's key ``key_label``; to erase every label, call
         :meth:`request_erasure_all_labels`. Erases what nothing keeps and defers the rest.
         Returns ``request_id``, ``erased`` (labels), ``deferred`` (label, ``until``, ``bases``,
-        ``legal_hold``), and ``completed``."""
+        ``legal_hold``), and ``completed``.
+
+        ``today`` is today's date (UTC) from the clock: a day more than one day after the clock's
+        date is refused (``invalid_request``), as it would erase data before its retention ends.
+        ``allow_future_day=True`` is only for tests that move time forward."""
         _require_text("request_erasure", "key_label", key_label)
-        return self._request_erasure(data_subject_id, key_label, request_ref, today, actor, org_id)
+        return self._request_erasure(data_subject_id, key_label, request_ref, today, actor, org_id, allow_future_day)
 
     def request_erasure_all_labels(
         self, data_subject_id: str, request_ref: str, today: str, actor: Actor,
-        org_id: Optional[str] = None,
+        org_id: Optional[str] = None, *, allow_future_day: bool = False,
     ) -> dict:
         """Requests erasure of every key of the subject (every label), as
         :meth:`request_erasure` does for one."""
-        return self._request_erasure(data_subject_id, None, request_ref, today, actor, org_id)
+        return self._request_erasure(data_subject_id, None, request_ref, today, actor, org_id, allow_future_day)
 
-    def _request_erasure(self, data_subject_id, key_label, request_ref, today, actor, org_id) -> dict:
+    def _request_erasure(self, data_subject_id, key_label, request_ref, today, actor, org_id, allow_future_day) -> dict:
         return self.call(
             "request_erasure",
             {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
-             "request_ref": request_ref, "today": today, "actor": actor.to_json()},
+             "request_ref": request_ref, "today": today, "actor": actor.to_json(),
+             **_future_day("request_erasure", allow_future_day)},
         )
 
-    def process_due(self, today: str, actor: Actor, limit: int = 100) -> list:
+    def process_due(self, today: str, actor: Actor, limit: int = 100, *, allow_future_day: bool = False) -> list:
         """The daily job: erases deferred labels that nothing keeps any more (at most ``limit``
-        requests). Returns the labels erased, so the application can clear their blind indexes."""
-        return self.call("process_due", {"today": today, "limit": limit, "actor": actor.to_json()})["erased"]
+        requests). Returns the labels erased, so the application can clear their blind indexes.
+
+        ``today`` is today's date (UTC) from the clock: a day more than one day after the clock's
+        date is refused (``invalid_request``), as it would erase data before its retention ends.
+        ``allow_future_day=True`` is only for tests that move time forward."""
+        return self.call("process_due", {"today": today, "limit": limit, "actor": actor.to_json(),
+                                         **_future_day("process_due", allow_future_day)})["erased"]
 
     def cancel_request(self, request_id: str, reason: str, actor: Actor) -> None:
         """Cancels a pending request."""
@@ -1149,8 +1159,10 @@ class Erasure(_Handle):
         ``audit_checkpoints.trusted_keys`` of the configuration: pass the copies kept outside the
         database; ``include_stored`` also checks the rows in ``data_subject_erasure_checkpoints``.
         A rebuilt chain, removed events, an unknown key, a checkpoint of the audit chain, or one
-        past the end of the chain raise. Returns the :meth:`verify_event_chain` result plus
-        ``checkpoints_checked``.
+        past the end of the chain raise, and so does a call that ends with no checkpoint to check
+        (an empty list without ``include_stored``, or nothing stored): a missing set of copies
+        never passes as checked. Returns the :meth:`verify_event_chain` result plus
+        ``checkpoints_checked`` (each checkpoint counted once).
 
         Example::
 
@@ -1158,7 +1170,8 @@ class Erasure(_Handle):
         """
         if isinstance(checkpoints, (str, bytes, dict)) or not isinstance(checkpoints, Sequence):
             raise PqcaError("invalid_request",
-                            "verify_event_chain_with_checkpoints needs a list of checkpoints (it may be empty)")
+                            "verify_event_chain_with_checkpoints needs a list of checkpoints (empty only with "
+                            "include_stored=True; the chain alone is verify_event_chain)")
         if not isinstance(include_stored, bool):
             raise PqcaError("invalid_request", "include_stored is True or False")
         request = {"checkpoints": list(checkpoints), "include_stored": include_stored}
@@ -1681,6 +1694,13 @@ class Core(_Handle):
     def random_bytes(self, length: int) -> bytes:
         """Random bytes from the core's first provider."""
         return base64.b64decode(self.call("random_bytes", {"length": length})["bytes_b64"])
+
+
+def _future_day(method: str, allow: object) -> dict:
+    """The request field for a future day, sent only when asked for (tests that move time forward)."""
+    if not isinstance(allow, bool):
+        raise PqcaError("invalid_request", f"{method}: allow_future_day is True or False")
+    return {"allow_future_day": True} if allow else {}
 
 
 def _previous_report(previous: Any, method: str) -> dict:

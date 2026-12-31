@@ -92,8 +92,11 @@ def main() -> None:
         # reports the labels it erased, so the application can clear their blind indexes. A
         # shared database may hold other pending requests, so this example processes only its
         # own: the same request again, dated the first day after the retention ends, returns the
-        # existing request and erases the rest.
-        done = erasure.request_erasure_all_labels(customer, "DSR-2026-001", "2032-01-01", operator, org_id=org)
+        # existing request and erases the rest. A real job passes today's date from the clock: a
+        # later day is refused, as it would erase data early. This example moves time forward to
+        # 2032, so it asks for that explicitly.
+        done = erasure.request_erasure_all_labels(customer, "DSR-2026-001", "2032-01-01", operator, org_id=org,
+                                                  allow_future_day=True)
         print(f"erased on 2032-01-01: {done['erased']}")
         print(f"tax ID: {opens('tax_id', tax_id)}")
         if not opens("tax_id", tax_id).startswith("refused"):

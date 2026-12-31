@@ -298,7 +298,8 @@ class WithPostgreSQL(unittest.TestCase):
                 stored = erasure.erasure_checkpoints()
                 if all(c["signer_key_id"] == key["signer_key_id"] for c in stored):
                     checked = erasure.verify_event_chain_with_checkpoints([cp], include_stored=True, previous=report)
-                    self.assertEqual(checked, dict(report, checkpoints_checked=1 + len(stored)))
+                    # The kept copy and its stored row are one checkpoint.
+                    self.assertEqual(checked, dict(report, checkpoints_checked=len(stored)))
                 else:
                     with self.assertRaises(PqcaError):
                         erasure.verify_event_chain_with_checkpoints([cp], include_stored=True)
@@ -307,8 +308,9 @@ class WithPostgreSQL(unittest.TestCase):
                 past = dict(cp, event_count=str(report["events"] + 1))
                 with self.assertRaises(PqcaError):
                     erasure.verify_event_chain_with_checkpoints([past])
+                # No checkpoint to check is refused, never passed as checked.
                 for bad in ({"checkpoints": cp}, {"checkpoints": [cp], "previous": {}},
-                            {"checkpoints": [cp], "include_stored": "yes"}):
+                            {"checkpoints": [cp], "include_stored": "yes"}, {"checkpoints": []}):
                     with self.assertRaises(PqcaError) as e:
                         erasure.verify_event_chain_with_checkpoints(**bad)
                     self.assertEqual(e.exception.reason, "invalid_request")
@@ -956,12 +958,21 @@ class EngineModeCAndWire(unittest.TestCase):
             def job(today):
                 mine = []
                 for _ in range(50):
-                    batch = erasure.process_due(today, actor("DAILY-ERASURE"))
+                    batch = erasure.process_due(today, actor("DAILY-ERASURE"), allow_future_day=True)
                     mine += [e for e in batch if e["data_subject_id"] == subject]
                     if not batch:
                         return mine
                 self.fail("process_due kept erasing")
 
+            # A day after the clock's date is refused unless the caller moves time forward on
+            # purpose: it would erase the tax ID five years early.
+            for early in (lambda: erasure.process_due("2032-01-01", actor("DAILY-ERASURE")),
+                          lambda: erasure.request_erasure_all_labels(subject, "PY-DSR-3", "2032-01-01", actor(), org_id=org),
+                          lambda: erasure.process_due("2032-01-01", actor(), allow_future_day="yes")):
+                with self.assertRaises(PqcaError) as e:
+                    early()
+                self.assertEqual(e.exception.reason, "invalid_request")
+            self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
             self.assertEqual(job("2031-12-30"), [])
             self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
             done = job("2032-01-01")
@@ -969,7 +980,7 @@ class EngineModeCAndWire(unittest.TestCase):
                              [(every["request_id"], org, "py-kyc-c")])
             self.assertIsNone(opens("tax_id", tax_id))
 
-            # Reinstated (say the person signs up again): new values, under a new key.
+            # Reinstated (undoing a mistaken erasure): new values, under a new key.
             self.assertEqual(erasure.reinstate(subject, "py-contact-c", actor(), org_id=org), 1)
             again = engine.protect_subject_field("people", "email", row, b"b@example.com", subject, org_id=org)
             self.assertEqual(opens("email", again), b"b@example.com")

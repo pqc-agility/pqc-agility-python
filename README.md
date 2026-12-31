@@ -71,6 +71,10 @@ request (`integration/run.sh`, in CI). Open the handles once per process, after 
 forked its workers: a handle opened before `fork()` (Gunicorn `--preload`) is refused in the
 worker with reason `forked`, so a worker never shares its parent's database connections.
 
+**A whole service.** [`samples/customer-records/`](samples/customer-records/) is a small FastAPI
+service: per-person keys, search by email, erasure with a retention rule and legal holds, and the
+daily job, with a bearer token and security headers; tested in CI and scanned with OWASP ZAP.
+
 **Conformance.** This package is the Python adapter for the C ABI ([interface contracts, Section 4.6](https://github.com/pqc-agility/spec/blob/main/interfaces/contracts.md#46-inbound-port-the-c-abi)), in three layers: loader, boundary and facades. Its tests run the spec's [`binding-requests-v1`](https://github.com/pqc-agility/spec/blob/main/conformance/bindings/binding-requests-v1.json) from the `rust` submodule, so it refuses the same requests, with the same reasons and messages, as every other language package.
 
 ## Security

@@ -10,6 +10,10 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ### Added
 
+- A sample service, `samples/customer-records/`: FastAPI with per-person keys, search by blind index, and
+  erasure with a retention rule, legal holds and the daily job; bearer token, strict input checks and
+  security headers. Its tests run in CI; scanned with OWASP ZAP (baseline and API scans, no
+  failures; see its README).
 - Signed checkpoints of the erasure event chain: `Erasure.write_erasure_checkpoint()`, `Erasure.erasure_checkpoints()` and
   `Erasure.verify_event_chain_with_checkpoints(checkpoints, include_stored=False, previous=None)`. One `audit_checkpoints` signer and its
   trusted keys serve both chains. A chain rebuilt with valid hashes, removed events, an unknown

@@ -183,7 +183,11 @@ async def http_error(request: Request, e: StarletteHTTPException) -> JSONRespons
 
 @app.exception_handler(RequestValidationError)
 async def invalid(request: Request, e: RequestValidationError) -> JSONResponse:
-    # Field names only: the rejected values may be personal data.
+    # Field names only: the rejected values may be personal data. A body that is not JSON has no
+    # fields (its error location is a character offset).
+    if any(err["type"] == "json_invalid" for err in e.errors()):
+        return JSONResponse({"title": "invalid_json", "correlation_id": request.state.correlation_id},
+                            status_code=422)
     fields = sorted({".".join(str(p) for p in err["loc"][1:]) for err in e.errors()})
     return JSONResponse({"title": "invalid_input", "fields": fields, "correlation_id": request.state.correlation_id},
                         status_code=422)

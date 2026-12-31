@@ -10,14 +10,19 @@ product: see [What it leaves out](#what-it-leaves-out).
 | `GET /health` | No token, no database: for the load balancer. |
 | `POST /customers` | Protects the email and the tax ID under the customer's own keys, records a retention rule (KYC data kept five years), stores the row. |
 | `GET /customers/{id}` | Opens the values; an erased value comes back as `null`. |
-| `POST /customers/search` | Finds customers by email through its blind index (case and surrounding spaces ignored). The address goes in the body (`{"email": ...}`), so access logs and proxies, which record URLs, do not keep it. |
+| `POST /customers/search` | Finds customers by email through its blind index (case and surrounding spaces ignored). The address goes in the body (`{"email": ...}`), so access logs and proxies, which record URLs, do not keep it. Client writers: never put it in the URL, even by mistake; the request is refused, but the access log has already recorded the URL. |
 | `POST /customers/{id}/legal-holds` | Places a legal hold: nothing of the customer is erased while it is open. |
 | `DELETE /customers/{id}/legal-holds/{hold_id}` | Releases it. |
 | `POST /customers/{id}/erasure` | The customer asks to be forgotten: erases what nothing keeps, defers the rest. |
 
+The request bodies, with their patterns, are in `/openapi.json`; the `curl` lines under
+[Run it](#run-it) show each one.
+
 `jobs.py process-due` is the daily job: it erases what a retention period or a hold kept until
-now. Run it from a scheduler (a cron entry, a Kubernetes CronJob, a queue). It needs no API token,
-and it refuses a day after today: that would erase data before its retention period ends.
+now. Run it from a scheduler (a cron entry, a Kubernetes CronJob, a queue). It needs no API token.
+`jobs.py` refuses a day after today, which would erase data before its retention period ends; the
+library's `process_due` itself erases whatever is due on the day it is given, so a scheduler of
+your own must also pass today's date (UTC), from the clock.
 
 ## How it uses the library
 
@@ -111,22 +116,49 @@ PostgreSQL with the library's schema loaded as in the
 the database administrator, load this sample's `schema.sql` and make the service's database user
 a member of `customer_records_app`.
 
+Each part connects as its own database user, set by four groups of variables. Each group takes
+`HOST`, `PORT` (default 5432), `DATABASE` (default `pqca`), `USER`, `PASSWORD`, `CA_FILE` and
+`ACTOR_ID` (the service account's id in the audit trail; see the Configuration guide):
+
+| Prefix | Used by | Database role |
+|---|---|---|
+| `PQCA_POL_` | `setup.py` | `pqca_policy_admin` |
+| `PQCA_PROV_` | `setup.py` | `pqca_provisioning` |
+| `PQCA_DB_` | the service | `pqca_runtime`, and `customer_records_app` for the sample's table |
+| `PQCA_ERASE_` | the service and the daily job | `pqca_erasure_operator` |
+
+Once, when you set up (`setup.py` creates a new tenant each time it runs; keep the id it prints):
+
 ```bash
 pip install --require-hashes -r ../../requirements-frameworks.txt -r ../../requirements-examples.txt
-# Variables for each part: PQCA_POL_*, PQCA_PROV_* (setup), PQCA_DB_*, PQCA_ERASE_* (service);
-# each takes HOST, PORT, USER, PASSWORD, CA_FILE and ACTOR_ID (the service account's id in the
-# audit trail; see the Configuration guide).
-export SAMPLE_ORG_ID=$(python setup.py)
-export SAMPLE_API_TOKEN=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
-export SAMPLE_ACTOR_ID=$(python -c "import uuid; print(uuid.uuid7())")
+python setup.py   # prints the tenant id: keep it as SAMPLE_ORG_ID
+python -c "import secrets; print(secrets.token_urlsafe(32))"   # SAMPLE_API_TOKEN, kept as a secret
+python -c "import uuid; print(uuid.uuid7())"                   # SAMPLE_ACTOR_ID
+```
+
+Each time the service starts, with those three values and the `PQCA_DB_*` and `PQCA_ERASE_*`
+variables set:
+
+```bash
 uvicorn app:app --no-server-header
 ```
 
 ```bash
-curl -s -X POST localhost:8000/customers -H "Authorization: Bearer $SAMPLE_API_TOKEN" \
-  -H "Content-Type: application/json" \
+auth="Authorization: Bearer $SAMPLE_API_TOKEN"; json="Content-Type: application/json"
+curl -s -X POST localhost:8000/customers -H "$auth" -H "$json" \
   -d '{"display_name": "Alice Example", "email": "alice@example.com", "tax_id": "ABCDE1234F"}'
+curl -s -X POST localhost:8000/customers/search -H "$auth" -H "$json" -d '{"email": "alice@example.com"}'
+curl -s localhost:8000/customers/$CUSTOMER_ID -H "$auth"
+curl -s -X POST localhost:8000/customers/$CUSTOMER_ID/legal-holds -H "$auth" -H "$json" \
+  -d '{"reason": "Litigation LH-7", "case_ref": "LH-7"}'   # case_ref: letters, digits, . _ - (no personal data)
+curl -s -X DELETE localhost:8000/customers/$CUSTOMER_ID/legal-holds/$HOLD_ID -H "$auth"
+curl -s -X POST localhost:8000/customers/$CUSTOMER_ID/erasure -H "$auth" -H "$json" -d '{"request_ref": "DSR-7"}'
+python jobs.py process-due
 ```
+
+While a legal hold is open, the erasure answer defers each label with `"until": null` and
+`"legal_hold": true`: the hold decides, not a date; the KYC retention rule still applies after the
+last hold is released.
 
 The tests (`test_app.py`) run in CI with `run.sh`, against a database used for tests only: the
 daily job's test erases every erasure request that is due in it.

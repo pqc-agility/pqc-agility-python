@@ -68,7 +68,11 @@ def process_due(day: str) -> list[dict]:
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] != "process-due":
         raise SystemExit(__doc__)
-    day = dt.date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else dt.datetime.now(dt.UTC).date()
+    try:
+        day = dt.date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else dt.datetime.now(dt.UTC).date()
+    except ValueError:
+        print(f"expected a day as YYYY-MM-DD, not {sys.argv[2]!r}", file=sys.stderr)
+        raise SystemExit(2)
     if day > dt.datetime.now(dt.UTC).date():
         raise SystemExit(f"{day} is after today (UTC): that would erase data before its retention period ends")
     for e in process_due(day.isoformat()):

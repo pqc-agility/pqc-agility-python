@@ -63,6 +63,8 @@ class CustomerRecords(unittest.TestCase):
         self.assertNotIn("SECRET-1", r.text)
         self.assertNotIn("not-an-email", r.text)
         self.assertEqual(self.client.get("/customers/not-a-uuid", headers=AUTH).status_code, 422)
+        r = self.client.post("/customers", content=b'{"display_name": ', headers={**AUTH, "Content-Type": "application/json"})
+        self.assertEqual((r.status_code, r.json()["title"]), (422, "invalid_json"))
         self.assertEqual(self.client.get(f"/customers/{app.uuid.uuid7()}", headers=AUTH).status_code, 404)
 
     def test_protect_search_open(self):
@@ -148,6 +150,11 @@ class CustomerRecords(unittest.TestCase):
                            cwd=os.path.dirname(os.path.abspath(__file__)))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("after today", r.stderr)
+        r = subprocess.run([sys.executable, "jobs.py", "process-due", "2026-13-01"], capture_output=True, text=True,
+                           cwd=os.path.dirname(os.path.abspath(__file__)))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("YYYY-MM-DD", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
 
 if __name__ == "__main__":

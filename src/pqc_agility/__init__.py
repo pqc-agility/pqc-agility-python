@@ -1082,9 +1082,10 @@ class Erasure(_Handle):
         Returns ``request_id``, ``erased`` (labels), ``deferred`` (label, ``until``, ``bases``,
         ``legal_hold``), and ``completed``.
 
-        ``today`` is today's date (UTC) from the clock: a day more than one day after the clock's
-        date is refused (``invalid_request``), as it would erase data before its retention ends.
-        ``allow_future_day=True`` is only for tests that move time forward."""
+        ``today`` is today's date (:meth:`today`): a later day is refused (``invalid_request``), as
+        it would erase data before its retention ends; exactly with ``erasure.time_zone``, and with
+        one day of tolerance without it (today is then the UTC date). ``allow_future_day=True`` is
+        only for tests that move time forward."""
         _require_text("request_erasure", "key_label", key_label)
         return self._request_erasure(data_subject_id, key_label, request_ref, today, actor, org_id, allow_future_day)
 
@@ -1108,11 +1109,28 @@ class Erasure(_Handle):
         """The daily job: erases deferred labels that nothing keeps any more (at most ``limit``
         requests). Returns the labels erased, so the application can clear their blind indexes.
 
-        ``today`` is today's date (UTC) from the clock: a day more than one day after the clock's
-        date is refused (``invalid_request``), as it would erase data before its retention ends.
-        ``allow_future_day=True`` is only for tests that move time forward."""
+        ``today`` is today's date (:meth:`today`): a later day is refused (``invalid_request``), as
+        it would erase data before its retention ends. A daily job calls :meth:`process_due_today`;
+        a date is for catching up a missed day. ``allow_future_day=True`` is only for tests that
+        move time forward."""
         return self.call("process_due", {"today": today, "limit": limit, "actor": actor.to_json(),
                                          **_future_day("process_due", allow_future_day)})["erased"]
+
+    def process_due_today(self, actor: Actor, limit: int = 100) -> list:
+        """:meth:`process_due` for today's date in the configured erasure time zone
+        (``erasure.time_zone``, UTC without one): what a daily job calls, so it never passes a
+        date."""
+        return self.call("process_due", {"limit": limit, "actor": actor.to_json()})["erased"]
+
+    def today(self) -> str:
+        """Today's date (``YYYY-MM-DD``) in the configured erasure time zone (``erasure.time_zone``,
+        an IANA name such as ``Asia/Kolkata``; UTC without one): the date for :meth:`request_erasure`
+        and retention rules."""
+        return str(self.call("today", {})["today"])
+
+    def time_zone(self) -> Optional[str]:
+        """The configured erasure time zone (``erasure.time_zone``), or ``None``."""
+        return self.call("today", {})["time_zone"]
 
     def cancel_request(self, request_id: str, reason: str, actor: Actor) -> None:
         """Cancels a pending request."""

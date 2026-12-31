@@ -108,6 +108,8 @@ def connect() -> psycopg.Connection:
 
 
 def today() -> str:
+    """Today's UTC date (the tests' reference; the service asks the library, ``svc.erasure.today()``,
+    which follows ``erasure.time_zone`` in pqca.json)."""
     return dt.datetime.now(dt.UTC).date().isoformat()
 
 
@@ -235,7 +237,7 @@ def create_customer(body: NewCustomer, svc: Svc, actor: Caller) -> dict:
     tax_id = svc.engine.protect_subject_field(TABLE, "tax_id", [customer], body.tax_id.encode(),
                                               data_subject_id=customer, org_id=svc.org)
     # Before the row exists: a rule without a row is harmless, a row without its rule is not.
-    until = years_after(dt.datetime.now(dt.UTC).date(), KYC_RETENTION_YEARS).isoformat()
+    until = years_after(dt.date.fromisoformat(svc.erasure.today()), KYC_RETENTION_YEARS).isoformat()
     svc.erasure.set_retention(customer, "AML record keeping", with_ref(actor, "KYC-RETENTION"), org_id=svc.org,
                               key_label="records-kyc", until=until)
     with connect() as db:
@@ -300,7 +302,7 @@ def request_erasure(customer_id: uuid.UUID, body: ErasureRequest, svc: Svc, acto
         cur.execute("UPDATE customer_records.customers SET erased_at = coalesce(erased_at, now()) "
                     "WHERE customer_id = %s", (cid,))
         db.commit()
-        decision = svc.erasure.request_erasure_all_labels(cid, body.request_ref, today(),
+        decision = svc.erasure.request_erasure_all_labels(cid, body.request_ref, svc.erasure.today(),
                                                           with_ref(actor, body.request_ref), org_id=svc.org)
         clear_erased(cur, cid, decision["erased"])
     return {"request_id": decision["request_id"], "erased": decision["erased"],

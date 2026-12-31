@@ -8,6 +8,7 @@ the ``postgres`` CI job): provisioning and the engine end to end, each under its
 from __future__ import annotations
 
 import base64
+import datetime
 import inspect
 import json
 import os
@@ -973,6 +974,28 @@ class EngineModeCAndWire(unittest.TestCase):
                     early()
                 self.assertEqual(e.exception.reason, "invalid_request")
             self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
+
+            # Today in the erasure time zone (none configured: the UTC date), and the job without
+            # a date. A named zone (UTC+14 here) moves today and makes the refusal exact; an
+            # abbreviation is refused when the service starts.
+            def day(offset):
+                return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=offset)).date().isoformat()
+            self.assertIn(erasure.today(), (day(0), day(-1)))
+            self.assertIsNone(erasure.time_zone())
+            self.assertIsInstance(erasure.process_due_today(actor("DAILY-ERASURE"), limit=1), list)
+            with Erasure(config("PQCA_PY_ERA", erasure={"time_zone": "Pacific/Kiritimati"})) as zoned:
+                self.assertEqual(zoned.time_zone(), "Pacific/Kiritimati")
+                local = zoned.today()
+                self.assertIn(local, (day(0), day(1), day(-1)))
+                tomorrow = (datetime.date.fromisoformat(local) + datetime.timedelta(days=1)).isoformat()
+                with self.assertRaises(PqcaError) as e:
+                    zoned.process_due(tomorrow, actor("DAILY-ERASURE"))
+                self.assertEqual(e.exception.reason, "invalid_request")
+            for zone in ("IST", "+05:30", "asia/kolkata"):
+                with self.assertRaises(PqcaError) as e:
+                    Erasure(config("PQCA_PY_ERA", erasure={"time_zone": zone}))
+                self.assertEqual(e.exception.reason, "invalid_config", zone)
+                self.assertIn("erasure.time_zone", str(e.exception))
             self.assertEqual(job("2031-12-30"), [])
             self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
             done = job("2032-01-01")

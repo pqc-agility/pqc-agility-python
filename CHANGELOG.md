@@ -8,6 +8,21 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+## [0.1.0b14] - 2026-12-31
+
+Users of 0.1.0-beta.13 and earlier should upgrade. This release fixes legal hold weaknesses: with
+two holds on one data subject, releasing one lifted both, so a scheduled erasure could run under
+the other; and a hold placed after a backup was lost when that backup was restored. Fixes go
+into new releases only (see the specification's
+[stability and versioning](https://github.com/pqc-agility/spec/blob/main/docs/stability-and-versioning.md)).
+
+**Uses the Rust core 0.1.0-beta.14.** What to check when updating: run the schema upgrades first,
+every file in the schema's `upgrades/` folder in name order (each is safe to repeat; this release
+needs `2026-12-erasure-chain.sql`, `2026-12-head-ids.sql`, `2026-12-hold-placed.sql` and
+`2026-12-legal-holds.sql`). Update every service that writes erasure data together. Then check
+the changes below; the Rust core's
+[changelog](https://github.com/pqc-agility/pqc-agility-rust/blob/main/CHANGELOG.md) has the details.
+
 ### Added
 - `Erasure.verify_event_chain_with(previous)`: pass the report of an earlier verification, kept outside the database, and
   verification also fails unless its last hash is still the hash of event number `events`

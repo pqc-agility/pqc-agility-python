@@ -1003,10 +1003,23 @@ class Erasure(_Handle):
         )["constraints"])
 
     def release_retention(
-        self, data_subject_id: str, basis_ref: str, actor: Actor, org_id: Optional[str] = None,
-        key_label: Optional[str] = None,
+        self, data_subject_id: str, key_label: str, basis_ref: str, actor: Actor,
+        org_id: Optional[str] = None,
     ) -> int:
-        """Releases a retention rule (e.g. the obligation ended early); returns the number released."""
+        """Releases the retention rule ``basis_ref`` of the subject's label ``key_label`` (e.g. the
+        obligation ended early); for a rule set without a label, which covers every label of the
+        subject, call :meth:`release_subject_retention`. Returns the number released."""
+        _require_text("release_retention", "key_label", key_label)
+        return self._release_retention(data_subject_id, key_label, basis_ref, actor, org_id)
+
+    def release_subject_retention(
+        self, data_subject_id: str, basis_ref: str, actor: Actor, org_id: Optional[str] = None,
+    ) -> int:
+        """Releases the retention rule ``basis_ref`` set without a label (it covers every label of
+        the subject); returns the number released."""
+        return self._release_retention(data_subject_id, None, basis_ref, actor, org_id)
+
+    def _release_retention(self, data_subject_id, key_label, basis_ref, actor, org_id) -> int:
         return int(self.call(
             "release_retention",
             {"org_id": org_id, "data_subject_id": data_subject_id, "key_label": key_label,
@@ -1104,23 +1117,37 @@ class Erasure(_Handle):
              "actor": actor.to_json()},
         )["reinstated"])
 
-    def verify_event_chain(self, previous: Optional[dict] = None) -> dict:
+    def verify_event_chain(self) -> dict:
         """Verifies the erasure event hash chain; raises if an event was changed outside the
         library or inserted between two others, if an event or the chain head is missing, if the
-        events written before the chain began changed, or if a legal hold record has no event for
-        its placement or release. Returns ``events`` (chained events, all checked),
+        events written before the chain began changed, or if a legal hold record has no matching
+        event for its placement or release. Returns ``events`` (chained events, all checked),
         ``unchained_before_upgrade`` (events written before the database upgrade that added the
-        chain: counted, not checked), ``last_row_hash`` and ``last_erasure_event_id``.
+        chain: counted, not checked), ``last_row_hash`` and ``last_erasure_event_id``. Keep the
+        result outside the database and pass it to :meth:`verify_event_chain_with` next time."""
+        return self._verify_event_chain({})
 
-        Keep the result outside the database and pass it as ``previous`` next time: its
-        ``last_row_hash`` must still be the hash of event number ``events``, so events removed
-        with the chain head set back to match raise too (only those two keys are read)."""
-        request: dict = {}
-        if previous is not None:
-            request = {
-                "previous_events": int(previous["events"]),
-                "previous_last_row_hash": str(previous["last_row_hash"]),
-            }
+    def verify_event_chain_with(self, previous: dict) -> dict:
+        """:meth:`verify_event_chain`, and also checks the chain against ``previous``, the result
+        of an earlier verification kept outside the database: its ``last_row_hash`` must still be
+        the hash of event number ``events``, so events removed up to that position with the chain
+        head set back to match raise too (only those two keys are read). A missing report
+        (``None``), or one whose values are missing or of the wrong type, is refused, never read
+        as "no earlier report"."""
+        events = previous.get("events") if isinstance(previous, dict) else None
+        last = previous.get("last_row_hash") if isinstance(previous, dict) else None
+        if (
+            not isinstance(events, int) or isinstance(events, bool) or events < 0
+            or not isinstance(last, str) or not last
+        ):
+            raise PqcaError(
+                "invalid_request",
+                "verify_event_chain_with needs the result of an earlier verification "
+                "(events, last_row_hash); without one, call verify_event_chain",
+            )
+        return self._verify_event_chain({"previous_events": events, "previous_last_row_hash": last})
+
+    def _verify_event_chain(self, request: dict) -> dict:
         r = self.call("verify_event_chain", request)
         return {
             "events": int(r["events"]),

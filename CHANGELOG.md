@@ -9,10 +9,14 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 ## [Unreleased]
 
 ### Added
-- `Erasure.verify_event_chain(previous)`: pass the report of an earlier verification, kept outside the database, and
+- `Erasure.verify_event_chain_with(previous)`: pass the report of an earlier verification, kept outside the database, and
   verification also fails unless its last hash is still the hash of event number `events`
-  (events removed with the chain head set back). Verification also fails when a legal hold
-  record has no matching event for its placement or release, or was re-opened directly. Needs the schema upgrades of this release.
+  (events removed up to that position with the chain head set back). A missing report
+  (`None`), or one whose `events` or `last_row_hash` is missing, null or of the wrong type, is
+  refused with `invalid_request`, never read as "no earlier report";
+  `verify_event_chain` itself takes no report. Verification also fails when a legal hold record
+  has no matching event for its placement or release, or was re-opened directly. Needs the
+  schema upgrades of this release.
 - **Legal hold records.** Each legal hold is recorded with its own identifier; a data subject can
   have several, and its keys stay held until every one is released. `Erasure.release_legal_hold(...,
   legal_hold_id=None)` releases one hold by its identifier, or every open hold of the subject.
@@ -40,6 +44,10 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
   Needs the Rust core from 0.1.0-beta.14 and the schema upgrade `2026-12-erasure-chain.sql`.
 
 ### Changed
+- **Breaking:** `release_retention(data_subject_id, key_label, basis_ref, actor, org_id=None)` needs the label; a rule set without a label, which covers every label
+  of the subject, is released by `release_subject_retention(data_subject_id, basis_ref, actor, org_id=None)`. A missing label (`None`, as a misspelt key or a failed
+  lookup gives) is refused with `invalid_request` instead of releasing the subject-wide rule,
+  which could make every label of the subject erasable.
 - **Breaking:** "all" has a method of its own. `release_legal_hold(data_subject_id, legal_hold_id, actor, org_id=None)` needs the hold id, and
   `release_all_legal_holds(data_subject_id, actor, org_id=None)` releases every open hold; `request_erasure(data_subject_id, key_label, request_ref, today, actor, org_id=None)` needs the label, and `request_erasure_all_labels(data_subject_id, request_ref, today, actor, org_id=None)` erases every label. A
   missing hold id or label (`None`, or an empty string, as a misspelt key or a failed lookup

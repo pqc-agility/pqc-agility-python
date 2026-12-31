@@ -198,9 +198,19 @@ class WithPostgreSQL(unittest.TestCase):
             self.assertRegex(report["last_row_hash"], r"^[0-9a-f]{64}$")
             self.assertTrue(report["last_erasure_event_id"])
             # A report kept from an earlier verification is checked against the chain.
-            self.assertEqual(erasure.verify_event_chain(report), report)
+            self.assertEqual(erasure.verify_event_chain_with(report), report)
             with self.assertRaises(PqcaError):
-                erasure.verify_event_chain(dict(report, events=report["events"] + 1))
+                erasure.verify_event_chain_with(dict(report, events=report["events"] + 1))
+            # A missing earlier report is refused, never read as "no earlier report".
+            for bad in (
+                None, {}, {"events": report["events"]},
+                {"events": None, "last_row_hash": None},
+                dict(report, events=None), dict(report, last_row_hash=None),
+                dict(report, events=True), dict(report, events=-1), dict(report, last_row_hash=""),
+            ):
+                with self.assertRaises(PqcaError) as e:
+                    erasure.verify_event_chain_with(bad)
+                self.assertEqual(e.exception.reason, "invalid_request")
             # Replay checks the chain first; the counts cover the whole database.
             replay = erasure.replay_erasure_events(since, actor("RESTORE-1"))
             self.assertEqual(set(replay), {"keys_deleted", "hold_changes"})
@@ -209,6 +219,13 @@ class WithPostgreSQL(unittest.TestCase):
                 with self.assertRaises(PqcaError) as e:
                     erasure.replay_erasure_events(bad, actor("RESTORE-2"))
                 self.assertEqual(e.exception.reason, "invalid_request")
+            # A retention rule of one label needs the label; the subject-wide rule has its own method.
+            for bad in (None, ""):
+                with self.assertRaises(PqcaError) as e:
+                    erasure.release_retention(subject, bad, "py-chain", actor())
+                self.assertEqual(e.exception.reason, "invalid_request")
+            self.assertEqual(erasure.release_retention(subject, "py-none", "py-chain", actor()), 0)
+            self.assertEqual(erasure.release_subject_retention(subject, "py-chain", actor()), 1)
 
     def test_provision_protect_search_open(self):
         role_env("PQCA_PY_POL", "pqca_pol", "pol-test-only")

@@ -4,6 +4,8 @@ and after the retention period ends."""
 
 import datetime as dt
 import os
+import subprocess
+import sys
 import unittest
 
 from fastapi.testclient import TestClient
@@ -36,7 +38,7 @@ class CustomerRecords(unittest.TestCase):
         return r.json()
 
     def find(self, email: str) -> list:
-        r = self.client.get("/customers", params={"email": email}, headers=AUTH)
+        r = self.client.post("/customers/search", json={"email": email}, headers=AUTH)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()["customer_ids"]
 
@@ -48,7 +50,7 @@ class CustomerRecords(unittest.TestCase):
             self.assertEqual(r.headers[name], value)
         self.assertIn("default-src 'none'", r.headers["content-security-policy"])
         for headers in [{}, {"Authorization": "Bearer wrong"}, {"Authorization": "Basic x"}]:
-            r = self.client.get("/customers", params={"email": "a@b.c"}, headers=headers)
+            r = self.client.post("/customers/search", json={"email": "a@b.c"}, headers=headers)
             self.assertEqual(r.status_code, 401)
             self.assertEqual(r.headers["www-authenticate"], "Bearer")
             self.assertEqual(r.json()["title"], "unauthorized")
@@ -93,6 +95,7 @@ class CustomerRecords(unittest.TestCase):
         self.assertTrue(all(d["legal_hold"] for d in r.json()["deferred"]))
         self.assertEqual(self.get(customer)["email"], "carol@example.com")
         self.assertEqual(self.get(customer)["display_name"], "Alice Example")
+        self.assertTrue(self.get(customer)["erasure_requested"])
 
         # Released, the daily job erases the contact data; the KYC data waits for its retention.
         r = self.client.delete(f"/customers/{customer}/legal-holds/{hold}", headers=AUTH)
@@ -120,6 +123,31 @@ class CustomerRecords(unittest.TestCase):
         self.assertEqual((record["email"], record["display_name"], record["tax_id"]),
                          (None, "[erased]", "ABCDE1234F"))
         self.assertEqual(self.find("dave@example.com"), [])
+
+    def test_sweep_clears_what_a_failed_cleanup_left(self):
+        # The library reports an erased label once; if the application's cleanup then fails, the
+        # daily job's sweep still clears the row, so the blind index no longer finds the person.
+        customer = self.create(email="erin@example.com")["customer_id"]
+        with app.connect() as db:
+            left = db.execute("SELECT email, email_bi FROM customer_records.customers WHERE customer_id = %s",
+                              (customer,)).fetchone()
+        r = self.client.post(f"/customers/{customer}/erasure", json={"request_ref": "DSR-9"}, headers=AUTH)
+        self.assertEqual(r.json()["erased"], ["records-contact"])
+        with app.connect() as db:  # as if the cleanup had failed
+            db.execute("UPDATE customer_records.customers SET email = %s, email_bi = %s, display_name = 'Erin' "
+                       "WHERE customer_id = %s", (app.Jsonb(left[0]), left[1], customer))
+        self.assertEqual(self.find("erin@example.com"), [customer])
+        jobs.process_due(app.today())
+        self.assertEqual(self.find("erin@example.com"), [])
+        record = self.get(customer)
+        self.assertEqual((record["email"], record["display_name"], record["tax_id"]), (None, "[erased]", "ABCDE1234F"))
+
+    def test_job_refuses_a_day_after_today(self):
+        tomorrow = (dt.datetime.now(dt.UTC).date() + dt.timedelta(days=1)).isoformat()
+        r = subprocess.run([sys.executable, "jobs.py", "process-due", tomorrow], capture_output=True, text=True,
+                           cwd=os.path.dirname(os.path.abspath(__file__)))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("after today", r.stderr)
 
 
 if __name__ == "__main__":

@@ -2,35 +2,65 @@
 or the last legal hold was released), then clears their columns in the application's table.
 
 Run it once a day from a scheduler (a cron entry, a Kubernetes CronJob, or a queue), with the
-same environment as the service:
+same environment as the service (no API token needed):
 
     python jobs.py process-due            # today (UTC)
-    python jobs.py process-due 2031-12-31 # a given day, to test a retention period ending
+    python jobs.py process-due 2026-12-30 # a missed day, to catch up; never a day after today
 
-Prints one line per label erased. Running it twice the same day does nothing the second time.
+A day after today would erase data before its retention period ends, so the command refuses
+one (the tests call ``process_due`` directly to move time forward). Prints one line per label
+erased. Running it twice the same day does nothing the second time.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import sys
 import uuid
 
-from pqc_agility import Actor
+from pqc_agility import Actor, PqcaError
 
 import app
 
 
+def erased(svc: app.Service, customer_id: str, column: str, stored: dict) -> bool:
+    """Whether a stored value's per-person key is gone: it no longer opens (key_not_found)."""
+    try:
+        svc.engine.open_subject_field(app.TABLE, column, [customer_id], stored, data_subject_id=customer_id)
+        return False
+    except PqcaError as e:
+        if e.reason == "key_not_found":
+            return True
+        raise
+
+
+def sweep(svc: app.Service) -> int:
+    """Clears the columns of every erased label in this tenant's rows whose erasure was requested.
+    The library reports each erased label once (to one run of the job, for every tenant), so a run
+    that failed half-way, or another tenant's job, would otherwise leave a blind index that still
+    finds the person. Values still kept (a retention period) open and stay. Returns rows changed."""
+    changed = 0
+    with app.connect() as db, db.cursor() as cur:
+        cur.execute("SELECT customer_id::text, email, tax_id FROM customer_records.customers "
+                    "WHERE org_id = %s AND erased_at IS NOT NULL AND (email IS NOT NULL OR tax_id IS NOT NULL)",
+                    (svc.org,))
+        for cid, email, tax_id in cur.fetchall():
+            labels = [label for label, column, stored in (("records-contact", "email", email),
+                                                          ("records-kyc", "tax_id", tax_id))
+                      if stored is not None and erased(svc, cid, column, stored)]
+            if labels:
+                app.clear_erased(cur, cid, labels)
+                changed += 1
+    return changed
+
+
 def process_due(day: str) -> list[dict]:
-    svc = app.Service()
+    svc = app.Service(serves_requests=False)
     try:
         actor = Actor(actor_id=svc.actor_id, correlation_id=str(uuid.uuid7()), request_ref="DAILY-ERASURE")
-        erased = svc.erasure.process_due(day, actor)
-        with app.connect() as db, db.cursor() as cur:
-            for e in erased:
-                if e["org_id"] == svc.org:
-                    # The hold or retention that deferred this label has ended: nothing holds the person.
-                    app.clear_erased(cur, e["data_subject_id"], [e["key_label"]], person=True)
-        return erased
+        erased_labels = svc.erasure.process_due(day, actor)
+        sweep(svc)
+        return erased_labels
     finally:
         svc.close()
 
@@ -38,5 +68,8 @@ def process_due(day: str) -> list[dict]:
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] != "process-due":
         raise SystemExit(__doc__)
-    for e in process_due(sys.argv[2] if len(sys.argv) > 2 else app.today()):
+    day = dt.date.fromisoformat(sys.argv[2]) if len(sys.argv) > 2 else dt.datetime.now(dt.UTC).date()
+    if day > dt.datetime.now(dt.UTC).date():
+        raise SystemExit(f"{day} is after today (UTC): that would erase data before its retention period ends")
+    for e in process_due(day.isoformat()):
         print(f"erased {e['key_label']} of {e['data_subject_id']} (request {e['request_id']})")

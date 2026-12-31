@@ -3,7 +3,8 @@ erasure with retention and legal holds.
 
 - ``POST /customers`` protects the email and the tax ID under the customer's own keys and records
   a retention rule: KYC data is kept five years (anti-money-laundering record keeping).
-- ``GET /customers/{id}`` opens them; ``GET /customers?email=`` finds customers by email.
+- ``GET /customers/{id}`` opens them; ``POST /customers/search`` finds customers by email (in the
+  body, so the address stays out of access logs).
 - ``POST /customers/{id}/legal-holds`` and ``DELETE .../legal-holds/{hold_id}`` hold and release.
 - ``POST /customers/{id}/erasure`` erases what nothing keeps; the rest waits for ``jobs.py``.
 
@@ -11,7 +12,8 @@ Every route but ``/health`` needs ``Authorization: Bearer <SAMPLE_API_TOKEN>``. 
 as two database users: the application (``PQCA_DB_*``) and the erasure operator
 (``PQCA_ERASE_*``). In production the erasure part is usually its own service.
 
-Run: ``uvicorn app:app --no-server-header`` (see README).
+Run: ``uvicorn app:app --no-server-header`` (see README). ``pqca.json`` uses the development profile and
+key store, for test data only: see the README before using it with real data.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import hmac
 import json
+import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -26,7 +29,7 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import JSONResponse
@@ -38,6 +41,7 @@ from pqc_agility import Actor, Engine, Erasure, PqcaError
 TABLE = "customers"  # the table name in the field policies (setup.py)
 KYC_RETENTION_YEARS = 5
 CONFIG = json.loads((Path(__file__).parent / "pqca.json").read_text())
+log = logging.getLogger("customer-records")
 
 # Which columns each key label protects: cleared once the label is erased for a person.
 COLUMNS_OF_LABEL = {"records-contact": ("email", "email_bi"), "records-kyc": ("tax_id",)}
@@ -63,6 +67,11 @@ class HoldRequest(BaseModel):
     case_ref: Reference
 
 
+class EmailSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: Annotated[str, StringConstraints(min_length=3, max_length=254)]
+
+
 class ErasureRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_ref: Reference
@@ -71,10 +80,13 @@ class ErasureRequest(BaseModel):
 class Service:
     """What the process holds: settings, and the library's handles (opened once, at startup)."""
 
-    def __init__(self) -> None:
-        self.token = os.environ["SAMPLE_API_TOKEN"].encode()
-        if len(self.token) < 32:
-            raise SystemExit("SAMPLE_API_TOKEN must be at least 32 characters")
+    def __init__(self, serves_requests: bool = True) -> None:
+        if serves_requests:  # the daily job takes no requests and needs no token
+            self.token = os.environ["SAMPLE_API_TOKEN"].encode()
+            if len(self.token) < 32:
+                raise SystemExit("SAMPLE_API_TOKEN must be at least 32 characters")
+        if CONFIG["profile"] == "development":
+            log.warning("pqca.json uses the development profile and key store: for test data only")
         self.org = str(uuid.UUID(os.environ["SAMPLE_ORG_ID"]))
         self.actor_id = str(uuid.UUID(os.environ["SAMPLE_ACTOR_ID"]))  # who this token acts as
         self.engine = Engine(CONFIG)
@@ -106,13 +118,14 @@ def years_after(day: dt.date, years: int) -> dt.date:
         return day.replace(year=day.year + years, day=28)
 
 
-def clear_erased(cur: psycopg.Cursor, customer_id: str, labels: list[str], person: bool) -> None:
+def clear_erased(cur: psycopg.Cursor, customer_id: str, labels: list[str]) -> None:
     """After an erasure: the erased labels' columns (their values no longer open, and a blind
-    index would still find the row), and the plain personal data once nothing holds the person."""
+    index would still find the row). With the contact label goes the plain personal data: a legal
+    hold defers every label, so once the contact label is erased nothing holds the person."""
     columns = [c for label in labels for c in COLUMNS_OF_LABEL.get(label, ())]
     sets = [f"{c} = NULL" for c in columns]
-    if person:
-        sets += ["display_name = '[erased]'", "erased_at = coalesce(erased_at, now())"]
+    if "records-contact" in labels:
+        sets.append("display_name = '[erased]'")
     if sets:
         cur.execute(f"UPDATE customer_records.customers SET {', '.join(sets)}, row_version = row_version + 1 "
                     "WHERE customer_id = %s", (customer_id,))
@@ -153,7 +166,9 @@ def problem(request: Request, status: int, title: str) -> JSONResponse:
 
 @app.exception_handler(PqcaError)
 async def library_error(request: Request, e: PqcaError) -> JSONResponse:
-    # The reason is a stable code; the detail stays in the logs, not in the answer.
+    # The reason is a stable code; it goes to the log with the correlation id, not the detail (it
+    # may name values). signature_invalid or subject_key_mismatch there can mean a changed row.
+    log.warning("library error %s (correlation id %s)", e.reason, request.state.correlation_id)
     status = {"invalid_input": 422, "invalid_request": 422, "not_found": 404, "transition_not_allowed": 409,
               "store_unavailable": 503}.get(e.reason, 500)
     return problem(request, status, e.reason if status < 500 or status == 503 else "internal_error")
@@ -226,9 +241,10 @@ def create_customer(body: NewCustomer, svc: Svc, actor: Caller) -> dict:
     return {"customer_id": customer, "kyc_kept_until": until}
 
 
-@app.get("/customers")
-def find_customers(svc: Svc, actor: Caller, email: Annotated[str, Query(min_length=3, max_length=254)]) -> dict:
-    search = svc.engine.blind_index_query(TABLE, "email", email, org_id=svc.org)
+@app.post("/customers/search")
+def find_customers(body: EmailSearch, svc: Svc, actor: Caller) -> dict:
+    # A POST body, not a query string: access logs and proxies record URLs, not bodies.
+    search = svc.engine.blind_index_query(TABLE, "email", body.email, org_id=svc.org)
     with connect() as db:
         rows = db.execute("SELECT customer_id::text FROM customer_records.customers "
                           "WHERE org_id = %s AND email_bi = ANY(%s) ORDER BY customer_id", (svc.org, search)).fetchall()
@@ -275,10 +291,14 @@ def release_hold(customer_id: uuid.UUID, legal_hold_id: uuid.UUID, svc: Svc, act
 def request_erasure(customer_id: uuid.UUID, body: ErasureRequest, svc: Svc, actor: Caller) -> dict:
     with connect() as db, db.cursor() as cur:
         cid = existing(cur, svc, customer_id)[0]
+        # Marked first, in its own transaction: the daily job's sweep finds the row by this mark
+        # if anything below fails (the library reports each erased label only once).
+        cur.execute("UPDATE customer_records.customers SET erased_at = coalesce(erased_at, now()) "
+                    "WHERE customer_id = %s", (cid,))
+        db.commit()
         decision = svc.erasure.request_erasure_all_labels(cid, body.request_ref, today(),
                                                           with_ref(actor, body.request_ref), org_id=svc.org)
-        held = any(d["legal_hold"] for d in decision["deferred"])
-        clear_erased(cur, cid, decision["erased"], person=not held)
+        clear_erased(cur, cid, decision["erased"])
     return {"request_id": decision["request_id"], "erased": decision["erased"],
             "deferred": [{"key_label": d["key_label"], "until": d["until"], "legal_hold": d["legal_hold"]}
                          for d in decision["deferred"]]}

@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The package has not been released yet. Security fixes are made on the `main` branch only.
+Fixes, security fixes included, go into the next release; older betas get no fix releases. A security advisory names the affected versions and the version that fixes the problem, and advises upgrading. See [stability and versioning](https://github.com/pqc-agility/spec/blob/main/docs/stability-and-versioning.md).
 
 ## Reporting a vulnerability
 

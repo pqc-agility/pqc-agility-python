@@ -1,0 +1,29 @@
+name: Bug report
+description: Something in the Python package does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include secrets, keys or real personal data. Security problems go to the private
+        report described in SECURITY.md, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code, command or link that shows it, and any error message in full.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: The library version, operating system, and the database or key service if one is involved.
+    validations:
+      required: true

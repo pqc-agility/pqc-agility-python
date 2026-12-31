@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a change or an addition to the Python package.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need to do?
+      description: The task or situation, before any solution. It helps decide the right change.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you suggest?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?

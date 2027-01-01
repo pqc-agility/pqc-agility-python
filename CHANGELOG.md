@@ -8,10 +8,14 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+## [0.2.0b1] - 2027-01-01
+
 0.2.0 starts afresh: every time in the database and in messages is in microseconds, and it needs
 a new database created from the 0.2.0 schema; there is no upgrade from 0.1.0. See the Rust core's
 [changelog](https://github.com/pqc-agility/pqc-agility-rust/blob/main/CHANGELOG.md) for the
 fresh-start notes. Run one version of the library against one database.
+
+**Uses the Rust core 0.2.0-beta.1.**
 
 ### Changed
 

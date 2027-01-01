@@ -68,7 +68,7 @@ def main() -> None:
         db.execute(
             "INSERT INTO app_service_example.customers_example (customer_id, org_id, display_name, "
             "email, email_ds, email_bi, key_label, key_version, created_datetime, "
-            "created_datetime_epoch) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now() AT TIME ZONE 'UTC', CAST(EXTRACT(EPOCH FROM now()) * 1000 AS bigint))",
+            "created_datetime_epoch) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now() AT TIME ZONE 'UTC', CAST(EXTRACT(EPOCH FROM now()) * 1000000 AS bigint))",
             (customer, org, f"Customer {i}", stored["ciphertext"], stored["signature"],
              stored["blind_index"], stored["key_label"], stored["key_version"]),
         )

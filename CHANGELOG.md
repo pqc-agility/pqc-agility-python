@@ -15,6 +15,8 @@ fresh-start notes. Run one version of the library against one database.
 
 ### Changed
 
+- A check that ends with nothing checked is refused: `replay_erasure_events` with trusted keys and no checkpoints stored or given is refused (`invalid_request`; pass `include_stored=False` to replay on the hash chain alone), and a verification in which every checkpoint was signed by a `disabled` key fails (`store_data_invalid`). A checkpoint copy must carry every key.
+- A configuration is refused (`invalid_config`) when a key listed in `erasure_checkpoints.trusted_keys` (by id or public key) is also trusted for the audit chain in `audit_checkpoints.trusted_keys`: give each chain its own key, or limit it there with `chains`.
 - `replay_erasure_events(since_datetime_epoch, actor)`: the time is in microseconds since the
   Unix epoch (was `since_epoch_ms`, milliseconds). A time in milliseconds is refused.
 - `Core.open_wire(keys_id, envelope, receiver_org_id, channel, now_datetime_epoch, window_seconds, ...)`:
@@ -30,6 +32,32 @@ fresh-start notes. Run one version of the library against one database.
   which the 0.2.0 schema refuses).
 - Opening an engine, provisioning or erasure service refuses a database that was not created
   from the 0.2.0 schema, with a message saying so.
+- Signed checkpoints: the field `last_audit_event_id` is now `last_event_id` (both chains), and
+  `event_count` and `created_datetime_epoch` are integers in the checkpoint objects. Copies kept
+  in the old form are refused (`invalid_request`); the signatures themselves are unchanged.
+- `audit_checkpoints.trusted_keys` also takes, per key id, `{ "public_key_b64", "status",
+  "chains" }` with status `active`, `verify_decrypt_only`, `disabled`, `compromised_revoked` or
+  `destroyed`; the signer must be an `active` trusted key. `trusted_keys` is keyed by the
+  `signer_key_id` the signer writes (the full KMS ARN, or Transit `{mount}/{key}:v{N}`). Retire a
+  key with `verify_decrypt_only`; never remove a key whose checkpoints are kept. An optional `erasure_checkpoints`
+  section gives the erasure chain its own signer and trusted keys.
+
+### Added
+
+- `verify_audit_chain_report(checkpoints, include_stored, *, min_checkpoints, min_covered_events)`: `verify_audit_chain_with` returning the whole report (`events`, `checkpoints_checked`, `checkpoint_covered_events`, `checkpoints_skipped`, and `stored_not_in_copies` when copies are given without `include_stored`).
+- `verify_audit_chain_with(checkpoints, include_stored, *, min_checkpoints, min_covered_events)`
+  and `verify_event_chain_with_checkpoints(..., *, min_checkpoints, min_covered_events)`: a check
+  that covers fewer checkpoints or events raises `PqcaError` with reason `store_data_invalid`.
+- `verify_event_chain_with_checkpoints` also returns `checkpoint_covered_events`,
+  `checkpoints_skipped` (ids signed by a disabled key) and, when copies were given without
+  `include_stored`, `stored_not_in_copies` (stored checkpoint ids missing from the copies).
+- `replay_erasure_events(since_datetime_epoch, actor, *, checkpoints, include_stored, min_checkpoints, min_covered_events)`:
+  with trusted keys, the chain is checked against the stored checkpoints (and the copies given)
+  before the replay.
+- The provisioning and erasure services record their provider inventory at startup (with
+  `service_name` and a node name: `<database env_prefix>_NODE_ID`, else `HOSTNAME` or
+  `COMPUTERNAME`), including a checkpoint signer's connection, so a TLS 1.2
+  opt-out there shows in the CBOM. A warning line names a missing `time_zone`.
 
 ## [0.1.0b15] - 2027-01-01
 

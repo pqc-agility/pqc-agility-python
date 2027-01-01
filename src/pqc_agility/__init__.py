@@ -917,20 +917,48 @@ class Provisioning(_Handle):
         """
         return int(self.call("verify_audit_chain", {})["events"])
 
-    def verify_audit_chain_with(self, checkpoints: Sequence[dict], include_stored: bool = False) -> int:
+    def verify_audit_chain_with(self, checkpoints: Sequence[dict], include_stored: bool = False, *,
+                                min_checkpoints: Optional[int] = None,
+                                min_covered_events: Optional[int] = None) -> int:
         """Verifies the audit hash chain and checks it against signed checkpoints, under the
         ``audit_checkpoints.trusted_keys`` of the configuration; returns the number of events.
         A rebuilt chain, or removed events, raise.
 
         Pass the copies kept outside the database; ``include_stored`` also checks the rows in
-        ``audit_checkpoints``.
+        ``audit_checkpoints``. ``min_checkpoints`` (distinct checkpoints checked) and
+        ``min_covered_events`` (events covered by the newest one) raise unless that much was
+        checked. :meth:`verify_audit_chain_report` returns what was covered too.
 
         Example::
 
             events = provisioning.verify_audit_chain_with(load_external_copies())
         """
-        return int(self.call("verify_audit_chain", {"checkpoints": list(checkpoints),
-                                                   "include_stored": include_stored})["events"])
+        return self.verify_audit_chain_report(checkpoints, include_stored, min_checkpoints=min_checkpoints,
+                                              min_covered_events=min_covered_events)["events"]
+
+    def verify_audit_chain_report(self, checkpoints: Sequence[dict], include_stored: bool = False, *,
+                                  min_checkpoints: Optional[int] = None,
+                                  min_covered_events: Optional[int] = None) -> dict:
+        """:meth:`verify_audit_chain_with`, returning the whole report: ``events``,
+        ``checkpoints_checked`` (distinct checkpoints), ``checkpoint_covered_events`` (events
+        covered by the newest one), ``checkpoints_skipped`` (ids signed by a disabled key) and,
+        when copies were given without ``include_stored``, ``stored_not_in_copies`` (stored
+        checkpoint ids missing from the copies)."""
+        if isinstance(checkpoints, (str, bytes, dict)) or not isinstance(checkpoints, Sequence):
+            raise PqcaError("invalid_request", "checkpoints is a list of checkpoints")
+        if not isinstance(include_stored, bool):
+            raise PqcaError("invalid_request", "include_stored is True or False")
+        r = self.call("verify_audit_chain", {"checkpoints": list(checkpoints), "include_stored": include_stored,
+                                             **_coverage_rule(min_checkpoints, min_covered_events)})
+        report = {
+            "events": int(r["events"]),
+            "checkpoints_checked": int(r["checkpoints_checked"]),
+            "checkpoint_covered_events": int(r["checkpoint_covered_events"]),
+            "checkpoints_skipped": list(r.get("checkpoints_skipped", [])),
+        }
+        if "stored_not_in_copies" in r:
+            report["stored_not_in_copies"] = list(r["stored_not_in_copies"])
+        return report
 
     def write_checkpoint(self) -> dict:
         """Writes a signed checkpoint of the audit chain with ``audit_checkpoints.signer``
@@ -1170,17 +1198,21 @@ class Erasure(_Handle):
         return self._verify_event_chain(_previous_report(previous, "verify_event_chain_with"))
 
     def verify_event_chain_with_checkpoints(
-        self, checkpoints: Sequence[dict], include_stored: bool = False, previous: Optional[dict] = None
+        self, checkpoints: Sequence[dict], include_stored: bool = False, previous: Optional[dict] = None, *,
+        min_checkpoints: Optional[int] = None, min_covered_events: Optional[int] = None
     ) -> dict:
         """:meth:`verify_event_chain` (with ``previous``: :meth:`verify_event_chain_with`), and
-        also checks the chain against signed checkpoints, under the
-        ``audit_checkpoints.trusted_keys`` of the configuration: pass the copies kept outside the
-        database; ``include_stored`` also checks the rows in ``data_subject_erasure_checkpoints``.
+        also checks the chain against signed checkpoints, under
+        ``erasure_checkpoints.trusted_keys`` (``audit_checkpoints.trusted_keys`` without that section): pass the copies kept outside the database; ``include_stored`` also checks the rows in ``data_subject_erasure_checkpoints``.
         A rebuilt chain, removed events, an unknown key, a checkpoint of the audit chain, or one
         past the end of the chain raise, and so does a call that ends with no checkpoint to check
         (an empty list without ``include_stored``, or nothing stored): a missing set of copies
-        never passes as checked. Returns the :meth:`verify_event_chain` result plus
-        ``checkpoints_checked`` (each checkpoint counted once).
+        never passes as checked; ``min_checkpoints`` and ``min_covered_events`` raise unless that
+        much was checked. Returns the :meth:`verify_event_chain` result plus
+        ``checkpoints_checked`` (each checkpoint counted once), ``checkpoint_covered_events``
+        (events covered by the newest one), ``checkpoints_skipped`` (ids signed by a disabled key)
+        and, when copies were given without ``include_stored``, ``stored_not_in_copies`` (stored
+        checkpoint ids missing from the copies).
 
         Example::
 
@@ -1192,14 +1224,15 @@ class Erasure(_Handle):
                             "include_stored=True; the chain alone is verify_event_chain)")
         if not isinstance(include_stored, bool):
             raise PqcaError("invalid_request", "include_stored is True or False")
-        request = {"checkpoints": list(checkpoints), "include_stored": include_stored}
+        request = {"checkpoints": list(checkpoints), "include_stored": include_stored,
+                   **_coverage_rule(min_checkpoints, min_covered_events)}
         if previous is not None:
             request.update(_previous_report(previous, "verify_event_chain_with_checkpoints"))
         return self._verify_event_chain(request)
 
     def write_erasure_checkpoint(self) -> dict:
-        """Writes a signed checkpoint of the erasure event chain with ``audit_checkpoints.signer``
-        (one signer serves both chains; erasure operator credential). Keep the returned record
+        """Writes a signed checkpoint of the erasure event chain with ``erasure_checkpoints.signer``
+        (``audit_checkpoints.signer`` without that section; erasure operator credential). Keep the returned record
         outside the database too: a write-once bucket, a ticket, or a log service."""
         return self.call("write_erasure_checkpoint", {})
 
@@ -1217,17 +1250,54 @@ class Erasure(_Handle):
         }
         if "checkpoints" in request:
             report["checkpoints_checked"] = int(r["checkpoints_checked"])
+            report["checkpoint_covered_events"] = int(r["checkpoint_covered_events"])
+            report["checkpoints_skipped"] = list(r.get("checkpoints_skipped", []))
+            if "stored_not_in_copies" in r:
+                report["stored_not_in_copies"] = list(r["stored_not_in_copies"])
         return report
 
-    def replay_erasure_events(self, since_datetime_epoch: int, actor: Actor) -> dict:
+    def replay_erasure_events(self, since_datetime_epoch: int, actor: Actor, *,
+                              checkpoints: Optional[Sequence[dict]] = None,
+                              include_stored: Optional[bool] = None,
+                              min_checkpoints: Optional[int] = None,
+                              min_covered_events: Optional[int] = None) -> dict:
         """After a restore of the subject keys from a backup taken at ``since_datetime_epoch``
         (microseconds since the Unix epoch, not later than now): verifies the event chain first
         (raises if it fails), then deletes again every key erased since (a key created after its
         erasure is kept) and every key with a tombstone, and sets legal holds again from the hold
         records. Each data subject whose keys changed gets a ``replayed`` event recorded under
-        ``actor``. Safe to repeat. Returns ``keys_deleted`` and ``hold_changes``."""
-        r = self.call("replay_erasure_events", {"since_datetime_epoch": since_datetime_epoch, "actor": actor.to_json()})
+        ``actor``. Safe to repeat. Returns ``keys_deleted`` and ``hold_changes``.
+
+        With trusted keys under ``erasure_checkpoints.trusted_keys`` (``audit_checkpoints.trusted_keys`` without that section), the chain is also
+        checked against the stored checkpoints first (without trusted keys, the hash chain alone,
+        and a ``min_checkpoints`` of 1 or more then raises); ``checkpoints`` adds copies kept outside the
+        database, ``include_stored`` (default: True when keys are trusted) says whether the stored
+        ones count, and ``min_checkpoints`` / ``min_covered_events`` raise unless that much was
+        checked."""
+        request = {"since_datetime_epoch": since_datetime_epoch, "actor": actor.to_json(),
+                   **_coverage_rule(min_checkpoints, min_covered_events)}
+        if checkpoints is not None:
+            if isinstance(checkpoints, (str, bytes, dict)) or not isinstance(checkpoints, Sequence):
+                raise PqcaError("invalid_request", "checkpoints is a list of checkpoints")
+            request["checkpoints"] = list(checkpoints)
+        if include_stored is not None:
+            if not isinstance(include_stored, bool):
+                raise PqcaError("invalid_request", "include_stored is True or False")
+            request["include_stored"] = include_stored
+        r = self.call("replay_erasure_events", request)
         return {"keys_deleted": int(r["keys_deleted"]), "hold_changes": int(r["hold_changes"])}
+
+
+def _coverage_rule(min_checkpoints: Optional[int], min_covered_events: Optional[int]) -> dict:
+    """The coverage rule of a checkpoint verification, as request fields."""
+    rule = {}
+    for name, value in (("min_checkpoints", min_checkpoints), ("min_covered_events", min_covered_events)):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise PqcaError("invalid_request", f"{name} is a non-negative integer")
+        rule[name] = value
+    return rule
 
 
 def _seal_stream(h: "_Handle", start_request: dict, src, dst, chunk_size: int) -> dict:

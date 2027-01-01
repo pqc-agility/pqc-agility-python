@@ -280,9 +280,33 @@ class WithPostgreSQL(unittest.TestCase):
                 self.assertEqual(cp["signer_key_id"], key["signer_key_id"])
                 self.assertIn(cp, admin.checkpoints())
                 self.assertGreaterEqual(admin.verify_audit_chain_with([cp]), 2)
-                forged = dict(cp, event_count=str(int(cp["event_count"]) + 1))
+                # The whole report: what the checkpoints covered, and the stored ones without a copy.
+                others = [c["checkpoint_id"] for c in admin.checkpoints() if c["checkpoint_id"] != cp["checkpoint_id"]]
+                audit = admin.verify_audit_chain_report([cp], min_checkpoints=1)
+                self.assertEqual(audit, {"events": audit["events"], "checkpoints_checked": 1,
+                                         "checkpoint_covered_events": cp["event_count"],
+                                         "checkpoints_skipped": [], "stored_not_in_copies": others})
+                self.assertGreaterEqual(audit["events"], cp["event_count"])
+                self.assertIsInstance(cp["event_count"], int)  # integers in the JSON form (0.2.0)
+                self.assertTrue(cp["last_event_id"])
+                forged = dict(cp, event_count=cp["event_count"] + 1)
                 with self.assertRaises(PqcaError):
                     admin.verify_audit_chain_with([forged])
+                # The coverage rule: the checkpoint covers its events, not more.
+                self.assertGreaterEqual(admin.verify_audit_chain_with(
+                    [cp], min_checkpoints=1, min_covered_events=cp["event_count"]), 2)
+                for rule in ({"min_checkpoints": 2}, {"min_covered_events": cp["event_count"] + 1}):
+                    with self.assertRaises(PqcaError) as e:
+                        admin.verify_audit_chain_with([cp], **rule)
+                    self.assertEqual(e.exception.reason, "store_data_invalid")
+                # A bad rule, and the field name before 0.2.0, are refused.
+                old = {k: v for k, v in cp.items() if k != "last_event_id"}
+                old["last_audit_event_id"] = cp["last_event_id"]
+                for bad in ({"checkpoints": [cp], "min_checkpoints": -1},
+                            {"checkpoints": [cp], "min_covered_events": True}, {"checkpoints": [old]}):
+                    with self.assertRaises(PqcaError) as e:
+                        admin.verify_audit_chain_with(**bad)
+                    self.assertEqual(e.exception.reason, "invalid_request")
             with Provisioning(config("PQCA_PY_PROV", audit_checkpoints=signed)) as prov:
                 with self.assertRaises(PqcaError):
                     prov.write_checkpoint()
@@ -292,21 +316,36 @@ class WithPostgreSQL(unittest.TestCase):
                 report = erasure.verify_event_chain()
                 cp = erasure.write_erasure_checkpoint()
                 self.assertEqual(cp["chain_name"], "data_subject_erasure_events")
-                self.assertEqual(cp["event_count"], str(report["events"]))
+                self.assertEqual(cp["event_count"], report["events"])
                 self.assertIn(cp, erasure.erasure_checkpoints())
                 # Stored checkpoints too: those of other runs in a shared database are under keys
                 # not trusted here, and are refused.
                 stored = erasure.erasure_checkpoints()
+                covered = dict(report, checkpoint_covered_events=report["events"], checkpoints_skipped=[])
                 if all(c["signer_key_id"] == key["signer_key_id"] for c in stored):
                     checked = erasure.verify_event_chain_with_checkpoints([cp], include_stored=True, previous=report)
                     # The kept copy and its stored row are one checkpoint.
-                    self.assertEqual(checked, dict(report, checkpoints_checked=len(stored)))
+                    self.assertEqual(checked, dict(covered, checkpoints_checked=len(stored)))
                 else:
                     with self.assertRaises(PqcaError):
                         erasure.verify_event_chain_with_checkpoints([cp], include_stored=True)
+                # Copies without the stored rows: the report names the stored checkpoints not among them.
+                missing = [c["checkpoint_id"] for c in stored if c["checkpoint_id"] != cp["checkpoint_id"]]
                 self.assertEqual(erasure.verify_event_chain_with_checkpoints([cp], previous=report),
-                                 dict(report, checkpoints_checked=1))
-                past = dict(cp, event_count=str(report["events"] + 1))
+                                 dict(covered, checkpoints_checked=1, stored_not_in_copies=missing))
+                with self.assertRaises(PqcaError) as e:
+                    erasure.verify_event_chain_with_checkpoints([cp], min_checkpoints=2)
+                self.assertEqual(e.exception.reason, "store_data_invalid")
+                # The replay checks the chain against the checkpoints first, with the same rule.
+                since = time.time_ns() // 1000 - 60_000_000
+                replayed = erasure.replay_erasure_events(since, actor(), checkpoints=[cp],
+                                                         include_stored=False, min_checkpoints=1)
+                self.assertEqual(sorted(replayed), ["hold_changes", "keys_deleted"])
+                with self.assertRaises(PqcaError) as e:
+                    erasure.replay_erasure_events(since, actor(), checkpoints=[cp],
+                                                  include_stored=False, min_checkpoints=2)
+                self.assertEqual(e.exception.reason, "store_data_invalid")
+                past = dict(cp, event_count=report["events"] + 1)
                 with self.assertRaises(PqcaError):
                     erasure.verify_event_chain_with_checkpoints([past])
                 # No checkpoint to check is refused, never passed as checked.

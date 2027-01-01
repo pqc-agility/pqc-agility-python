@@ -8,6 +8,20 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+## [0.1.0b15] - 2027-01-01
+
+The last 0.1.0 release. Users of 0.1.0-beta.14 and earlier should upgrade: erasure no longer
+runs on a future day by mistake, the erasure event chain can be certified by signed checkpoints,
+and erasure dates can follow a named time zone. 0.2.0 starts afresh, with times in microseconds
+and a fresh database (see the specification's
+[project status](https://github.com/pqc-agility/spec/blob/main/docs/project-status.md)).
+
+**Uses the Rust core 0.1.0-beta.15.** What to check when updating: run the schema upgrade
+`2027-01-erasure-checkpoints.sql` (in the schema's `upgrades/` folder; safe to repeat) before
+writing erasure checkpoints, and pass a simulated future date only in tests. Then check the
+changes below; the Rust core's
+[changelog](https://github.com/pqc-agility/pqc-agility-rust/blob/main/CHANGELOG.md) lists the rest.
+
 ### Added
 
 - Erasure dates in a named time zone: configuration `erasure.time_zone`, an IANA name such as

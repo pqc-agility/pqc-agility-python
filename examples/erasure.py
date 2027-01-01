@@ -50,7 +50,10 @@ def main() -> None:
                 data_subject_scope=True,  # one key per customer
             )
 
-    with Engine(config) as engine, Erasure(with_database(config, "PQCA_ERASE")) as erasure:
+    # This example moves time forward to 2032, so its erasure service allows simulated dates.
+    # Never set allow_simulated_dates where erasure runs on real data.
+    simulating = {**with_database(config, "PQCA_ERASE"), "erasure": {"allow_simulated_dates": True}}
+    with Engine(config) as engine, Erasure(simulating) as erasure:
         # ---- The application protects the customer's values under the customer's own keys
         customer = new_id()  # the data subject
         email = engine.protect_subject_field("customers", "newsletter_email", [customer],
@@ -88,7 +91,7 @@ def main() -> None:
             raise SystemExit("an erased value opened")
         print(f"tax ID: {opens('tax_id', tax_id)}")
 
-        # In production, a daily job runs process_due_today(...) (today's date in erasure.time_zone)
+        # In production, a daily job runs process_due_today(...) (today's date in the library's time_zone)
         # over every pending request and reports the labels it erased, so the application can clear
         # their blind indexes. A shared database may hold other pending requests, so this example
         # processes only its own: the same request again, dated the first day after the retention

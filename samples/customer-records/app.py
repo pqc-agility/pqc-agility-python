@@ -109,7 +109,7 @@ def connect() -> psycopg.Connection:
 
 def today() -> str:
     """Today's UTC date (the tests' reference; the service asks the library, ``svc.erasure.today()``,
-    which follows ``erasure.time_zone`` in pqca.json)."""
+    which follows ``time_zone`` in pqca.json)."""
     return dt.datetime.now(dt.UTC).date().isoformat()
 
 

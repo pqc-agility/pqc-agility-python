@@ -4,7 +4,7 @@ or the last legal hold was released), then clears their columns in the applicati
 Run it once a day from a scheduler (a cron entry, a Kubernetes CronJob, or a queue), with the
 same environment as the service (no API token needed):
 
-    python jobs.py process-due            # today, in erasure.time_zone of pqca.json (UTC by default)
+    python jobs.py process-due            # today, in time_zone of pqca.json (UTC by default)
     python jobs.py process-due 2026-12-30 # a missed day, to catch up; never a day after today
 
 A day after today would erase data before its retention period ends, so the command refuses

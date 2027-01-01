@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -112,7 +113,9 @@ class CustomerRecords(unittest.TestCase):
 
         # The day after the retention period ends, the job erases the rest.
         until = dt.date.fromisoformat(app.years_after(dt.datetime.now(dt.UTC).date(), 5).isoformat())
-        jobs.process_due((until + dt.timedelta(days=1)).isoformat(), simulate_future_date=True)
+        # Moving time forward needs erasure.allow_simulated_dates, set here for the test only.
+        with mock.patch.dict(app.CONFIG, {"erasure": {"allow_simulated_dates": True}}):
+            jobs.process_due((until + dt.timedelta(days=1)).isoformat(), simulate_future_date=True)
         self.assertIsNone(self.get(customer)["tax_id"])
 
     def test_erasure_without_hold(self):

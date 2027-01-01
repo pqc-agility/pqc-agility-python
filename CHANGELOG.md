@@ -8,6 +8,26 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+0.2.0 starts afresh: every time in the database and in messages is in microseconds, and it needs
+a new database created from the 0.2.0 schema; there is no upgrade from 0.1.0. See the Rust core's
+[changelog](https://github.com/pqc-agility/pqc-agility-rust/blob/main/CHANGELOG.md) for the
+fresh-start notes. Run one version of the library against one database.
+
+### Changed
+
+- `replay_erasure_events(since_datetime_epoch, actor)`: the time is in microseconds since the
+  Unix epoch (was `since_epoch_ms`, milliseconds). A time in milliseconds is refused.
+- `Core.open_wire(keys_id, envelope, receiver_org_id, channel, now_datetime_epoch, window_seconds, ...)`:
+  now in microseconds, the window in seconds (was `now_epoch_ms` and `window_ms`). A message
+  header carries `sent_datetime_epoch` in microseconds (was `timestamp_epoch_ms`).
+- `engine.security_counts()` returns `since_datetime_epoch` in microseconds (was `since_ms`).
+- The time zone is one setting for the library: top-level `time_zone` (was `erasure.time_zone`,
+  which is now refused). `erasure.time_zone()` and `erasure.today()` read it.
+- `simulate_future_date=True` is refused unless the configuration sets
+  `"erasure": {"allow_simulated_dates": true}`. Set it only in tests that move time forward.
+- Opening an engine, provisioning or erasure service refuses a database that was not created
+  from the 0.2.0 schema, with a message saying so.
+
 ## [0.1.0b15] - 2027-01-01
 
 The last 0.1.0 release. Users of 0.1.0-beta.14 and earlier should upgrade: erasure no longer

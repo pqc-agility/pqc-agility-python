@@ -174,7 +174,7 @@ class WithPostgreSQL(unittest.TestCase):
     def test_erasure_event_chain(self):
         role_env("PQCA_PY_ERA", "pqca_erase", "erase-test-only")
         with Erasure(config("PQCA_PY_ERA")) as erasure:
-            since = int(time.time() * 1000)
+            since = time.time_ns() // 1000  # microseconds
             subject = uuid7()
             erasure.set_retention(subject, "py-chain", actor(), until="2030-01-01")
             # Two holds on one subject: each has its own record; releasing one leaves the other.
@@ -216,7 +216,7 @@ class WithPostgreSQL(unittest.TestCase):
             replay = erasure.replay_erasure_events(since, actor("RESTORE-1"))
             self.assertEqual(set(replay), {"keys_deleted", "hold_changes"})
             # A time in seconds, or in the future, is refused.
-            for bad in (since // 1000, since + 3_600_000):
+            for bad in (since // 1000, since + 3_600_000_000):  # milliseconds, or in the future
                 with self.assertRaises(PqcaError) as e:
                     erasure.replay_erasure_events(bad, actor("RESTORE-2"))
                 self.assertEqual(e.exception.reason, "invalid_request")
@@ -664,18 +664,18 @@ class SansIoWireAndModeC(unittest.TestCase):
 
             out_keys = core.import_wire_keys(signer(True), recipient(False))
             in_keys = core.import_wire_keys(signer(False), recipient(True))
-            now = int(time.time() * 1000)
+            now = time.time_ns() // 1000  # microseconds
             header = {"channel": "b2b", "sender_org_id": sender, "receiver_org_id": receiver,
                       "signer_key_label": "pay-sign", "signer_key_version": 1,
                       "recipient_key_label": "pay-in", "recipient_key_version": 1,
-                      "message_id": uuid7(), "endpoint": "POST /v1/payments", "timestamp_epoch_ms": now}
+                      "message_id": uuid7(), "endpoint": "POST /v1/payments", "sent_datetime_epoch": now}
             payload = json.dumps({"amount": "10.00"}).encode()
             env = core.seal_wire(out_keys, header, payload)
             self.assertEqual(core.parse_wire(env)["signer_key_label"], "pay-sign")
-            opened = core.open_wire(in_keys, env, receiver, "b2b", now, 300_000, endpoint="POST /v1/payments")
+            opened = core.open_wire(in_keys, env, receiver, "b2b", now, 300, endpoint="POST /v1/payments")
             self.assertEqual(opened["payload"], payload)
             with self.assertRaises(PqcaError) as e:
-                core.open_wire(in_keys, env, receiver, "b2b", now, 300_000, message_id_seen=True)
+                core.open_wire(in_keys, env, receiver, "b2b", now, 300, message_id_seen=True)
             self.assertEqual(e.exception.reason, "replay_detected")
 
             pb = {"org_id": uuid7(), "key_label": "records", "key_version": 1}
@@ -959,7 +959,7 @@ class EngineModeCAndWire(unittest.TestCase):
             def job(today):
                 mine = []
                 for _ in range(50):
-                    batch = erasure.process_due(today, actor("DAILY-ERASURE"), simulate_future_date=True)
+                    batch = simulated.process_due(today, actor("DAILY-ERASURE"), simulate_future_date=True)
                     mine += [e for e in batch if e["data_subject_id"] == subject]
                     if not batch:
                         return mine
@@ -974,8 +974,18 @@ class EngineModeCAndWire(unittest.TestCase):
                     early()
                 self.assertEqual(e.exception.reason, "invalid_request")
             self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
+            # A simulated date needs erasure.allow_simulated_dates (tests only), a boolean.
+            with self.assertRaises(PqcaError) as e:
+                erasure.process_due("2032-01-01", actor(), simulate_future_date=True)
+            self.assertEqual(e.exception.reason, "invalid_request")
+            self.assertIn("erasure.allow_simulated_dates", str(e.exception))
+            with self.assertRaises(PqcaError) as e:
+                Erasure(config("PQCA_PY_ERA", erasure={"allow_simulated_dates": "true"}))
+            self.assertEqual(e.exception.reason, "invalid_config")
+            simulated = Erasure(config("PQCA_PY_ERA", erasure={"allow_simulated_dates": True}))
+            self.addCleanup(simulated.close)
 
-            # Today in the erasure time zone (none configured: the UTC date), and the job without
+            # Today in the library's time zone (none configured: the UTC date), and the job without
             # a date. A named zone (UTC+14 here) moves today and makes the refusal exact; an
             # abbreviation is refused when the service starts.
             def day(offset):
@@ -983,7 +993,7 @@ class EngineModeCAndWire(unittest.TestCase):
             self.assertIn(erasure.today(), (day(0), day(-1)))
             self.assertIsNone(erasure.time_zone())
             self.assertIsInstance(erasure.process_due_today(actor("DAILY-ERASURE"), limit=1), list)
-            with Erasure(config("PQCA_PY_ERA", erasure={"time_zone": "Pacific/Kiritimati"})) as zoned:
+            with Erasure(config("PQCA_PY_ERA", time_zone="Pacific/Kiritimati")) as zoned:
                 self.assertEqual(zoned.time_zone(), "Pacific/Kiritimati")
                 local = zoned.today()
                 self.assertIn(local, (day(0), day(1), day(-1)))
@@ -993,9 +1003,13 @@ class EngineModeCAndWire(unittest.TestCase):
                 self.assertEqual(e.exception.reason, "invalid_request")
             for zone in ("IST", "+05:30", "asia/kolkata"):
                 with self.assertRaises(PqcaError) as e:
-                    Erasure(config("PQCA_PY_ERA", erasure={"time_zone": zone}))
+                    Erasure(config("PQCA_PY_ERA", time_zone=zone))
                 self.assertEqual(e.exception.reason, "invalid_config", zone)
-                self.assertIn("erasure.time_zone", str(e.exception))
+                self.assertIn("time_zone: ", str(e.exception))
+            # The 0.1.0 place of the setting is refused, not ignored.
+            with self.assertRaises(PqcaError) as e:
+                Erasure(config("PQCA_PY_ERA", erasure={"time_zone": "Asia/Kolkata"}))
+            self.assertEqual(e.exception.reason, "invalid_config")
             self.assertEqual(job("2031-12-30"), [])
             self.assertEqual(opens("tax_id", tax_id), b"ABCDE1234F")
             done = job("2032-01-01")

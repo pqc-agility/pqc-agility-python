@@ -20,8 +20,8 @@ The request bodies, with their patterns, are in `/openapi.json`; the `curl` line
 
 `jobs.py process-due` is the daily job: it erases what a retention period or a hold kept until
 now. Run it from a scheduler (a cron entry, a Kubernetes CronJob, a queue). It needs no API token.
-Without a day it runs `process_due_today`: the library takes today's date in the erasure time zone
-(`"erasure": {"time_zone": "Asia/Kolkata"}` in `pqca.json`, an IANA name; UTC without one), and the
+Without a day it runs `process_due_today`: the library takes today's date in the library's time zone
+(`"time_zone": "Asia/Kolkata"` in `pqca.json`, an IANA name; UTC without one), and the
 service uses the same date (`erasure.today()`) for erasure requests and retention periods. Times in
 the database stay in UTC. `jobs.py` refuses a day after today, which would erase data before its
 retention period ends, and so does the library.

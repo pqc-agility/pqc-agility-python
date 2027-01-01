@@ -477,7 +477,7 @@ class Engine(_Handle):
         self.call("invalidate_keys", {"key_label": key_label, "org_id": org_id})
 
     def security_counts(self) -> dict:
-        """Failures since the engine opened: ``since_ms``, ``failures``, and counts ``by_reason``
+        """Failures since the engine opened: ``since_datetime_epoch`` (microseconds), ``failures``, and counts ``by_reason``
         (for example ``signature_invalid``) and ``by_operation`` (for example ``open_field``).
         Read them on your own schedule and export them to your monitoring."""
         return self.call("security_counts", {})
@@ -1083,7 +1083,7 @@ class Erasure(_Handle):
         ``legal_hold``), and ``completed``.
 
         ``today`` is today's date (:meth:`today`): a later day is refused (``invalid_request``), as
-        it would erase data before its retention ends; exactly with ``erasure.time_zone``, and with
+        it would erase data before its retention ends; exactly with ``time_zone``, and with
         one day of tolerance without it (today is then the UTC date). ``simulate_future_date=True`` is
         only for tests that move time forward."""
         _require_text("request_erasure", "key_label", key_label)
@@ -1118,18 +1118,18 @@ class Erasure(_Handle):
 
     def process_due_today(self, actor: Actor, limit: int = 100) -> list:
         """:meth:`process_due` for today's date in the configured erasure time zone
-        (``erasure.time_zone``, UTC without one): what a daily job calls, so it never passes a
+        (``time_zone``, UTC without one): what a daily job calls, so it never passes a
         date."""
         return self.call("process_due", {"limit": limit, "actor": actor.to_json()})["erased"]
 
     def today(self) -> str:
-        """Today's date (``YYYY-MM-DD``) in the configured erasure time zone (``erasure.time_zone``,
+        """Today's date (``YYYY-MM-DD``) in the library's time zone (``time_zone``,
         an IANA name such as ``Asia/Kolkata``; UTC without one): the date for :meth:`request_erasure`
         and retention rules."""
         return str(self.call("today", {})["today"])
 
     def time_zone(self) -> Optional[str]:
-        """The configured erasure time zone (``erasure.time_zone``), or ``None``."""
+        """The library's time zone (configuration ``time_zone``), or ``None``."""
         return self.call("today", {})["time_zone"]
 
     def cancel_request(self, request_id: str, reason: str, actor: Actor) -> None:
@@ -1219,14 +1219,14 @@ class Erasure(_Handle):
             report["checkpoints_checked"] = int(r["checkpoints_checked"])
         return report
 
-    def replay_erasure_events(self, since_epoch_ms: int, actor: Actor) -> dict:
-        """After a restore of the subject keys from a backup taken at ``since_epoch_ms``
-        (milliseconds since the Unix epoch, not later than now): verifies the event chain first
+    def replay_erasure_events(self, since_datetime_epoch: int, actor: Actor) -> dict:
+        """After a restore of the subject keys from a backup taken at ``since_datetime_epoch``
+        (microseconds since the Unix epoch, not later than now): verifies the event chain first
         (raises if it fails), then deletes again every key erased since (a key created after its
         erasure is kept) and every key with a tombstone, and sets legal holds again from the hold
         records. Each data subject whose keys changed gets a ``replayed`` event recorded under
         ``actor``. Safe to repeat. Returns ``keys_deleted`` and ``hold_changes``."""
-        r = self.call("replay_erasure_events", {"since_epoch_ms": since_epoch_ms, "actor": actor.to_json()})
+        r = self.call("replay_erasure_events", {"since_datetime_epoch": since_datetime_epoch, "actor": actor.to_json()})
         return {"keys_deleted": int(r["keys_deleted"]), "hold_changes": int(r["hold_changes"])}
 
 
@@ -1616,18 +1616,20 @@ class Core(_Handle):
         envelope: str,
         receiver_org_id: str,
         channel: str,
-        now_epoch_ms: int,
-        window_ms: int,
+        now_datetime_epoch: int,
+        window_seconds: int,
         message_id_seen: bool = False,
         last_sequence: Optional[int] = None,
         endpoint: Optional[str] = None,
     ) -> dict:
-        """Opens an envelope in the Section 9.5 receiver order. Record ``message_id`` or
+        """Opens an envelope in the Section 9.5 receiver order (``now_datetime_epoch`` in microseconds
+        since the Unix epoch, ``window_seconds`` in seconds). Record ``message_id`` or
         ``sequence`` in the replay store only after this returns."""
         r = self.call(
             "open_wire",
             {"keys_id": keys_id, "envelope": envelope, "receiver_org_id": receiver_org_id,
-             "channel": channel, "now_epoch_ms": str(now_epoch_ms), "window_ms": str(window_ms),
+             "channel": channel, "now_datetime_epoch": str(now_datetime_epoch),
+             "window_seconds": str(window_seconds),
              "message_id_seen": message_id_seen,
              "last_sequence": None if last_sequence is None else str(last_sequence),
              "endpoint": endpoint},

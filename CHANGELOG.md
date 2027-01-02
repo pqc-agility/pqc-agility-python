@@ -8,6 +8,22 @@ the Rust core itself are in its [changelog](https://github.com/pqc-agility/pqc-a
 
 ## [Unreleased]
 
+### Added
+
+- `Engine.providers()`, `Core.providers()`: the provider running each algorithm the Rust core
+  serves (for example `aws-lc-rs`). `Engine.backends()`, `Core.backends()`: each algorithm of
+  the registry (`pqc_agility.ALGORITHMS`) with `core`, or `none` where the core does not serve
+  it. Python runs every algorithm in the core.
+
+### Changed
+
+- The backend settings (`crypto.backend`, `crypto.provider_order`, `crypto.algorithm_backends`)
+  are checked by the core with the same rules and messages in every language. A setting asking
+  for a native backend is refused when the handle opens, now with the message "... the
+  language package runs every algorithm in the core"; `PQCA_CRYPTO_BACKEND` is not read through
+  the C ABI. The core reports malformed ML-KEM ciphertexts and public keys, X25519 low-order
+  points and ML-DSA contexts over 255 bytes as `invalid_input` (was `provider_failure`).
+
 ## [0.2.0b1] - 2027-01-01
 
 0.2.0 starts afresh: every time in the database and in messages is in microseconds, and it needs

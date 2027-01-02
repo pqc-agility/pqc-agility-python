@@ -30,7 +30,40 @@ from typing import Any, Optional, Sequence
 
 from ._ffi import ffi, lib
 
-__all__ = ["Actor", "Core", "Engine", "Erasure", "PqcaError", "Provisioning", "version"]
+__all__ = ["ALGORITHMS", "Actor", "Core", "Engine", "Erasure", "PqcaError", "Provisioning", "version"]
+
+#: The algorithm registry, in its order (spec/schemas; the backend-map-v1 vectors carry it too).
+ALGORITHMS = (
+    "AES-256-CTR",
+    "XCHACHA20",
+    "ML-KEM-768",
+    "ML-KEM-1024",
+    "X25519",
+    "X25519MLKEM768",
+    "X-WING",
+    "HQC-KEM",
+    "ML-DSA-65",
+    "ML-DSA-87",
+    "SLH-DSA-SHA2-128s",
+    "SLH-DSA-SHA2-192s",
+    "SLH-DSA-SHA2-256s",
+    "Ed25519",
+    "Ed448",
+    "ECDSA-P384",
+    "RSA-4096",
+    "MLDSA65-Ed25519-SHA512",
+    "MLDSA87-ECDSA-P384-SHA512",
+    "MLDSA87-Ed448-SHAKE256",
+    "HMAC-SHA256",
+    "HMAC-SHA384",
+    "HMAC-SHA512",
+    "KMAC256",
+    "HKDF-SHA-256",
+    "AES-256-KW",
+    "SHA-512",
+    "SHA-384",
+    "SHA-256",
+)
 
 
 class PqcaError(Exception):
@@ -230,6 +263,21 @@ class _Handle:
             _raise(code, err[0])
         text = _take(resp[0])
         return json.loads(text) if text else {}
+
+    def providers(self) -> dict:
+        """The provider running each algorithm the Rust core serves, for example
+        ``{"ML-DSA-65": "aws-lc-rs", "KMAC256": "rustcrypto", ...}``. Python runs every algorithm
+        in the core: the core's ``crypto.core_providers`` chooses among them."""
+        return dict(self.call("providers", {})["providers"])
+
+    def backends(self) -> dict:
+        """Which backend runs each algorithm of the registry: ``"core"``, or ``"none"`` where
+        the core does not serve it (the policy or the providers leave it out). Python has no
+        native backend: a configuration asking for one (``crypto.backend`` ``native``, or a pin
+        to ``native``) is refused when the handle opens, with the same message as in the other
+        packages."""
+        served = self.providers()
+        return {a: ("core" if a in served else "none") for a in ALGORITHMS}
 
     def close(self) -> None:
         """Releases the handle. Calls still running on other threads finish first; later calls

@@ -29,6 +29,13 @@ code and no secrets. The package needs a native library with C ABI 2 (released a
 0.1.0-beta.4) and refuses an older one when it loads; a method whose operation the loaded library
 lacks raises reason `unsupported`.
 
+`Engine` and `Core` tell which provider runs each algorithm: `providers()` (for example
+`{"ML-DSA-65": "aws-lc-rs", ...}`) and `backends()` (each registry algorithm: `core`, or `none`
+where the core does not serve it). Python runs every algorithm in the Rust core; the settings
+`crypto.backend`, `crypto.provider_order` and `crypto.algorithm_backends` are checked with the
+same rules and messages as in the other languages, and a setting asking for a native backend
+is refused when the handle opens.
+
 Handles can be shared between threads, and closing one while other threads call it is safe:
 those calls finish, later ones raise reason `closed`. Open handles in the process that uses
 them: in a child after `fork()` a parent's handle raises reason `forked`, and closing it there

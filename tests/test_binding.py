@@ -357,6 +357,9 @@ class WithPostgreSQL(unittest.TestCase):
 
         # Runtime: protect, search, open; tampering and record substitution fail closed.
         with Engine(config("PQCA_PY_RT", required=["AES-256-CTR", "ML-DSA-65", "HMAC-SHA512"], service_name=service)) as engine:
+            # The engine runs everything in the core and names the core's providers.
+            self.assertEqual(engine.backends()["ML-DSA-65"], "core")
+            self.assertTrue(set(engine.providers()) <= {a for a, b in engine.backends().items() if b == "core"})
             row = uuid7()
             stored = engine.protect_field("customers", "email", [row], b"Alice@Example.com", org_id=org)
             self.assertEqual(stored["key_label"], "py-contact")
